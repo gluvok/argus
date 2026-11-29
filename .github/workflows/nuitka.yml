@@ -35,6 +35,10 @@ jobs:
         with:
           enable-cache: false
 
+      - name: Install Managed Python
+        # uv only auto-downloads plain 3.14, not the 3.14+gil request in .python-version.
+        run: uv python install 3.14
+
       - name: Install Dependencies
         run: uv sync --locked
 
