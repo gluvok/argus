@@ -39,7 +39,7 @@ app/api/errors.py          exception → APIErrorResponse mapping
 app/api/dependencies.py    process-wide asyncio.Semaphore(MAX_CONCURRENT_INFERENCES=4)
 app/core/                  constants, config, exceptions, contracts (require/ensure), bounds, lifespan, middleware
 app/schemas.py             internal dataclasses (OCRToken, PlateCandidate, DetectedVehicle) + API models
-app/services/image_processing/  upload validation (security.py), decode + EXIF orient (transformer.py, loader.py)
+app/services/image_processing/  upload validation + single-pass decode (transformer.py), polymorphic RGB loading (loader.py)
 app/services/detector/     Stage 1: YOLO26 vehicle detection, clamp/dedup/sort
 app/services/ocr/          Stage 2: strategies/ (FastALPROCREngine, RapidOCREngine), spatial/ (RapidOCR token pairing)
 app/services/pipeline/     orchestrator.py = the 4-tier cascade; response.py builds the response
@@ -49,7 +49,7 @@ scripts/                   deploy.py (driver) + deploy_commands.py (pure, unit-t
 
 ## Request path in one breath
 
-`POST /recognize` → `file.read()` → `validate_image_upload` (MIME + format) → semaphore → `asyncify(recognize_plate_image)` in a worker thread → `decode_image` (EXIF-oriented RGB) → `_execute_cascade` → `_build_response`.
+`POST /recognize` → `file.read()` → `asyncify(decode_image)` (MIME + format check, EXIF-oriented RGB, one decode) → semaphore → `asyncify(recognize_plate_image)` in a worker thread → `_execute_cascade` → `_build_response`.
 
 Cascade (`app/services/pipeline/orchestrator.py`), each tier runs only if all earlier tiers returned nothing:
 1. Fast-ALPR on vehicle crops (largest box first) — `vehicle_box` set.
@@ -62,14 +62,13 @@ Crop scans stop at the first vehicle that yields a plate unless `ENABLE_MULTI_VE
 ## Conventions & invariants
 
 - **Model singletons are lazy, double-checked-locked class/module globals** (`VehicleDetector._model`, `_alpr_instance`, `_rapidocr_instance`). YOLO and RapidOCR inference also run under a `threading.Lock`; Fast-ALPR inference is unlocked. Concurrency is bounded only by the semaphore — don't remove it.
-- **Patch points for tests:** the orchestrator resolves `pl.VehicleDetector` / `pl.PlateRecognizer` through `app.services.pipeline` at call time, and `VehicleDetector.get_model` goes through `app.services.detector.YOLO`. Mock there, not at the defining module.
+- **Patch points for tests:** patch methods on the classes (`app.services.pipeline.VehicleDetector.detect`, `FastALPROCREngine.scan_crops` / `scan_full_frame`), `PlateRecognizer` where the RapidOCR strategy looks it up (`app.services.ocr.strategies.rapidocr.PlateRecognizer`), and `get_rapidocr_engine` at `app.services.ocr.recognizer`. `VehicleDetector.get_model` goes through `app.services.detector.YOLO`.
 - **Errors:** raise `InvalidImageError` (400) / `ANPRServiceError` (500) from services; use `require`/`ensure` for invariants (→ 500 `ContractViolation`). RapidOCR tiers swallow engine errors and fall through; Fast-ALPR tiers do **not** — an exception there becomes a 500.
 - **Warm-up failures are non-fatal** (`app/core/lifespan.py`): the server starts and `/health` still says `healthy` even if a model failed to load. `/health` is static.
 - **No-plate is success:** `200` with `"results": []`.
 - `constants.VERSION` reports `"dev"` at runtime: there's no `[build-system]`, so `uv sync` never installs `argus` as a distribution for `importlib.metadata` to find.
-- `app/core/constants.py` sets `YOLO_CONFIG_DIR=.cache/ultralytics` and `CI=true` at import time (isolates Ultralytics settings/telemetry). Importing it has side effects.
+- `app/core/constants.py` sets `YOLO_CONFIG_DIR=.cache/ultralytics` and `CI=true` at import time (isolates Ultralytics settings/telemetry). Importing it has side effects, and it must be imported before `ultralytics` (see the `isort: skip` imports in `app/services/detector/`; guarded by `test_ultralytics_config_dir_is_isolated`).
 - Plate output is always uppercase alphanumerics, no separators (e.g. `RJ09GA0165`). Extra fields RapidOCR computes (`state`, `confidence`, `box`, `raw_text`) are dropped by `PlateResult`.
-- Docstrings in `orchestrator.py` and `pipeline/__init__.py` say "5-tier"/"Two-Stage"; the code is 4 tiers over 2 stages. Trust the code.
 - Small files, one responsibility each; files mostly <100 lines. Prefer extending the existing module over adding layers.
 - Commits: conventional (`fix:`, `test:`, `refactor:`, `feat:`); branches like `fix/<topic>`, `test/<topic>-<issue#>`; PRs into `main`.
 
