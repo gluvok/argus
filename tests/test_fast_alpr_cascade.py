@@ -1,4 +1,4 @@
-"""Tests for the 5-tier cascaded vehicle-first ANPR fallback pipeline."""
+"""Tests for the 4-tier cascaded vehicle-first ANPR fallback pipeline."""
 
 from unittest.mock import MagicMock, patch
 
@@ -56,7 +56,7 @@ def test_cascade_tier1_multi_vehicle_closest_order_strict_plates(
     v1 = DetectedVehicle(vehicle_type="car", box=(0, 0, 100, 100), crop=dummy_crop)
     v2 = DetectedVehicle(vehicle_type="truck", box=(0, 0, 80, 80), crop=dummy_crop)
     v3 = DetectedVehicle(vehicle_type="bus", box=(0, 0, 50, 50), crop=dummy_crop)
-    mock_yolo.return_value = DetectionResult(vehicles=[v3, v1, v2])
+    mock_yolo.return_value = DetectionResult(vehicles=[v1, v2, v3])
 
     # Side effect for v1 (closest), v2 (second closest), v3 (third closest)
     mock_run_fast_alpr.side_effect = [

@@ -7,7 +7,6 @@ from app.schemas import OCRToken, PlateCandidate
 from app.services.ocr.spatial.clustering import compute_token_bounds
 from app.services.plate_rules import normalize_candidate_strings
 from app.services.plate_rules import parse_plate_info as default_parse
-from app.services.plate_rules.states import INDIAN_PLATE_REGEX
 
 
 def collect_candidates(
@@ -26,10 +25,7 @@ def collect_candidates(
         conf = round(sum(t.score for t in toks) / max(len(toks), 1), 4) if toks else 0.0
         box = compute_token_bounds(toks)
         for rank, cand in enumerate(normalize_candidate_strings(text)):
-            m = INDIAN_PLATE_REGEX.fullmatch(cand)
-            if not m:
-                continue
-            info = parse_fn(m.group(0))
+            info = parse_fn(cand)
             if not info or info.get("plate") in seen:
                 continue
             seen.add(info["plate"])

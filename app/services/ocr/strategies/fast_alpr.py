@@ -6,7 +6,7 @@ from app.services.ocr.fast_alpr import (
     run_fast_alpr_on_vehicle,
     run_fast_alpr_pipeline,
 )
-from app.services.ocr.protocol import scan_crops_with_engine
+from app.services.ocr.strategies.common import scan_crops_with_engine
 
 
 class FastALPROCREngine:

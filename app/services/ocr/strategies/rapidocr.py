@@ -1,12 +1,14 @@
 """RapidOCR strategy implementation with lazy contrast retry and error handling."""
 
-from typing import Any
-
 from app.core.exceptions import ANPRServiceError
 from app.core.logging import logger
 from app.schemas import DetectedVehicle, PlateResult
 from app.services.image_processing import ImageInput
-from app.services.ocr.protocol import scan_crops_with_engine
+from app.services.ocr.recognizer import PlateRecognizer
+from app.services.ocr.strategies.common import (
+    scan_crops_with_engine,
+    validate_plate_results,
+)
 
 _OCR_ERRORS = (ANPRServiceError, ValueError, RuntimeError, OSError, KeyError, AttributeError)
 
@@ -16,22 +18,19 @@ class RapidOCREngine:
 
     name: str = "RapidOCR"
 
-    def __init__(self, recognizer: Any = None) -> None:
+    def __init__(self, recognizer: PlateRecognizer | None = None) -> None:
         self.recognizer = recognizer
 
-    def _rec(self) -> Any:
-        if self.recognizer is not None:
-            return self.recognizer
-        import app.services.pipeline as pl
-
-        return pl.PlateRecognizer()
+    def _rec(self) -> PlateRecognizer:
+        return self.recognizer if self.recognizer is not None else PlateRecognizer()
 
     def scan_vehicle(self, vehicle: DetectedVehicle) -> list[PlateResult]:
-        """Scan a single vehicle crop with RapidOCR and coordinate translation."""
-        from app.services.pipeline.stages import _ocr_single_vehicle
-
+        """Scan a single vehicle crop with RapidOCR."""
+        if vehicle.crop is None:
+            return []
         try:
-            return _ocr_single_vehicle(self._rec(), vehicle)
+            raw = self._rec().recognize(vehicle.crop)
+            return validate_plate_results(raw, vehicle_box=vehicle.box)
         except _OCR_ERRORS as exc:
             logger.error(f"RapidOCR crop scan failed: {exc}")
             return []
@@ -42,6 +41,10 @@ class RapidOCREngine:
 
     def scan_full_frame(self, image: ImageInput, filename: str = "image.jpg") -> list[PlateResult]:
         """Execute full-frame RapidOCR fallback."""
-        from app.services.pipeline.fallback import run_full_frame_fallback
-
-        return run_full_frame_fallback(self._rec(), image, filename)
+        logger.info(f"Running full-frame RapidOCR fallback on '{filename}'")
+        try:
+            raw = self._rec().recognize(image)
+            return validate_plate_results(raw)
+        except _OCR_ERRORS as exc:
+            logger.error(f"Full-frame OCR failed on '{filename}': {exc}")
+            return []

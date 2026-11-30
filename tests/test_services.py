@@ -113,21 +113,22 @@ def test_normalize_candidate_strings():
 
 
 def test_clamp_box_edge_cases():
-    detector = VehicleDetector()
+    from app.services.detector.geometry import clamp_box
+
     # Invalid box structures
-    assert detector._clamp_box(None, 100, 100) is None
-    assert detector._clamp_box([], 100, 100) is None
-    assert detector._clamp_box([1, 2], 100, 100) is None
-    assert detector._clamp_box(["a", "b", "c", "d"], 100, 100) is None
+    assert clamp_box(None, 100, 100) is None
+    assert clamp_box([], 100, 100) is None
+    assert clamp_box([1, 2], 100, 100) is None
+    assert clamp_box(["a", "b", "c", "d"], 100, 100) is None
 
     # Inverted box (x2 < x1, y2 < y1)
-    assert detector._clamp_box((50, 50, 10, 10), 100, 100) == (10, 10, 50, 50)
+    assert clamp_box((50, 50, 10, 10), 100, 100) == (10, 10, 50, 50)
 
     # Degenerate box (< 8px)
-    assert detector._clamp_box((10, 10, 15, 15), 100, 100) is None
+    assert clamp_box((10, 10, 15, 15), 100, 100) is None
 
     # Clamped bounds
-    assert detector._clamp_box((-10, -10, 200, 200), 100, 100) == (0, 0, 100, 100)
+    assert clamp_box((-10, -10, 200, 200), 100, 100) == (0, 0, 100, 100)
 
 
 def test_load_rgb_rgba_array():

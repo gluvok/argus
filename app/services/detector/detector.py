@@ -9,7 +9,7 @@ from ultralytics import YOLO
 from app.core import constants
 from app.core.contracts import ensure, require
 from app.schemas import DetectedVehicle, DetectionResult
-from app.services.detector.geometry import BoundingBox, clamp_box
+from app.services.detector.geometry import BoundingBox
 from app.services.detector.parser import parse_detections
 from app.services.image_processing import ImageInput, load_rgb, make_dummy_frame
 
@@ -19,8 +19,6 @@ class VehicleDetector:
 
     _model: YOLO | None = None
     _lock = threading.Lock()
-    _clamp_box = staticmethod(clamp_box)
-    _parse_detections = staticmethod(parse_detections)
 
     @classmethod
     def get_model(cls) -> YOLO:

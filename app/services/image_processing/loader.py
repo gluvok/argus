@@ -4,13 +4,11 @@ import io
 
 import cv2
 import numpy as np
-from PIL import Image, ImageFile, ImageOps
+from PIL import Image, ImageOps
 
 from app.core.exceptions import InvalidImageError
 
 type ImageInput = str | bytes | Image.Image | np.ndarray
-
-object.__setattr__(ImageFile, "LOAD_TRUNCATED_IMAGES", True)
 
 
 def _from_ndarray(arr: np.ndarray) -> Image.Image:
@@ -22,7 +20,7 @@ def _from_ndarray(arr: np.ndarray) -> Image.Image:
 def load_rgb(image_input: ImageInput) -> Image.Image:
     """Decode polymorphic image input into an oriented PIL RGB image."""
     if isinstance(image_input, Image.Image):
-        return image_input.convert("RGB")
+        return image_input if image_input.mode == "RGB" else image_input.convert("RGB")
 
     if isinstance(image_input, np.ndarray):
         return _from_ndarray(image_input)

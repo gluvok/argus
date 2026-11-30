@@ -141,29 +141,29 @@ def test_ocr_engines_warmup():
 
 
 def test_out_of_bounds_box_is_clamped():
-    from app.services.detector import VehicleDetector
+    from app.services.detector.geometry import clamp_box
 
-    assert VehicleDetector._clamp_box((-50, -50, 5000, 5000), 640, 480) == (0, 0, 640, 480)
+    assert clamp_box((-50, -50, 5000, 5000), 640, 480) == (0, 0, 640, 480)
 
 
 def test_corner_swapped_box_is_repaired():
-    from app.services.detector import VehicleDetector
+    from app.services.detector.geometry import clamp_box
 
-    assert VehicleDetector._clamp_box((300, 200, 100, 50), 640, 480) == (100, 50, 300, 200)
+    assert clamp_box((300, 200, 100, 50), 640, 480) == (100, 50, 300, 200)
 
 
 @pytest.mark.parametrize("bad", [None, (), (1, 2), (0, 0, 2, 2), "nope", (0, 0, "x", 4)])
 def test_unusable_boxes_are_rejected_not_cropped(bad):
-    from app.services.detector import VehicleDetector
+    from app.services.detector.geometry import clamp_box
 
-    assert VehicleDetector._clamp_box(bad, 640, 480) is None
+    assert clamp_box(bad, 640, 480) is None
 
 
 def test_clamp_rejects_nonsense_image_dimensions():
-    from app.services.detector import VehicleDetector
+    from app.services.detector.geometry import clamp_box
 
     with pytest.raises(ContractViolation):
-        VehicleDetector._clamp_box((0, 0, 10, 10), 0, 480)
+        clamp_box((0, 0, 10, 10), 0, 480)
 
 
 def test_malformed_provider_output_does_not_error():
@@ -267,7 +267,6 @@ _EXPECTED_ACTIVE_FILES = {
     "services/ocr/fast_alpr/engine.py",
     "services/ocr/fast_alpr/padding.py",
     "services/ocr/fast_alpr/runner.py",
-    "services/ocr/protocol.py",
     "services/ocr/rapidocr/__init__.py",
     "services/ocr/rapidocr/engine.py",
     "services/ocr/rapidocr/runner.py",
@@ -281,16 +280,13 @@ _EXPECTED_ACTIVE_FILES = {
     "services/ocr/spatial/suppression.py",
     "services/ocr/spatial/tokens.py",
     "services/ocr/strategies/__init__.py",
+    "services/ocr/strategies/common.py",
     "services/ocr/strategies/fast_alpr.py",
     "services/ocr/strategies/rapidocr.py",
     "services/ocr/warmup.py",
     "services/pipeline/__init__.py",
-    "services/pipeline/fallback.py",
     "services/pipeline/helpers.py",
     "services/pipeline/orchestrator.py",
-    "services/pipeline/response.py",
-    "services/pipeline/sorting.py",
-    "services/pipeline/stages.py",
     "services/plate_rules/__init__.py",
     "services/plate_rules/char_maps.py",
     "services/plate_rules/corrections.py",
@@ -300,12 +296,6 @@ _EXPECTED_ACTIVE_FILES = {
     "services/plate_rules/normalizers.py",
     "services/plate_rules/parser.py",
     "services/plate_rules/resolver.py",
-    "services/plate_rules/specs/__init__.py",
-    "services/plate_rules/specs/composite.py",
-    "services/plate_rules/specs/decal.py",
-    "services/plate_rules/specs/format.py",
-    "services/plate_rules/specs/protocol.py",
-    "services/plate_rules/specs/state_prefix.py",
     "services/plate_rules/states.py",
 }
 

@@ -7,7 +7,7 @@ from app.schemas import DetectedVehicle, DetectionResult
 from app.services.pipeline import recognize_plate_image
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_human_and_vehicle(mock_yolo, mock_ocr_cls, sample_image_bytes):
     dummy_crop = Image.new("RGB", (80, 80))
@@ -30,7 +30,7 @@ def test_recognize_human_and_vehicle(mock_yolo, mock_ocr_cls, sample_image_bytes
     assert response.results[0].plate == "RJ09GA0165"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_no_vehicle_no_plate(mock_yolo, mock_ocr_cls, sample_image_bytes):
     mock_yolo.return_value = DetectionResult(
@@ -42,7 +42,7 @@ def test_recognize_no_vehicle_no_plate(mock_yolo, mock_ocr_cls, sample_image_byt
 
     response = recognize_plate_image(sample_image_bytes, filename="scenery.jpg")
     assert response.results == []
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_multiple_vehicles_success(mock_yolo, mock_ocr_cls, sample_image_bytes):
     crop_car = Image.new("RGB", (60, 60))
@@ -79,7 +79,7 @@ def test_recognize_multiple_vehicles_success(mock_yolo, mock_ocr_cls, sample_ima
         assert response.results[1].plate == "MH12CD5678"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_vehicle_cropped(mock_yolo, mock_ocr_cls, sample_image_bytes):
     dummy_crop = Image.new("RGB", (70, 70))
@@ -107,7 +107,7 @@ def test_recognize_vehicle_cropped(mock_yolo, mock_ocr_cls, sample_image_bytes):
     assert response.results[0].plate == "RJ09GA0165"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_no_vehicle_detected_full_frame(mock_yolo, mock_ocr_cls, sample_image_bytes):
     mock_yolo.return_value = DetectionResult(
@@ -153,7 +153,7 @@ def test_validate_plate_results():
     assert results[0].plate == "DL01AB1234"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_ocr_crop_fallback_and_error_handling(mock_yolo, mock_ocr_cls, sample_image_bytes):
     from app.core.exceptions import ANPRServiceError
@@ -173,7 +173,7 @@ def test_ocr_crop_fallback_and_error_handling(mock_yolo, mock_ocr_cls, sample_im
 
     mock_ocr = MagicMock()
     mock_ocr.recognize.side_effect = [
-        [{"plate": "N/A", "state": "N/A"}],
+        [],
         [{"plate": "MH12AB1234", "state": "Maharashtra"}],
     ]
     mock_ocr_cls.return_value = mock_ocr
@@ -188,7 +188,7 @@ def test_ocr_crop_fallback_and_error_handling(mock_yolo, mock_ocr_cls, sample_im
     assert resp_err.results == []
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_unread_vehicle_plate_is_none(mock_yolo, mock_ocr_cls, sample_image_bytes):
     dummy_crop = Image.new("RGB", (50, 50))
@@ -213,7 +213,7 @@ def test_unread_vehicle_plate_is_none(mock_yolo, mock_ocr_cls, sample_image_byte
     assert resp.results == []
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_no_vehicle_detected_multiple_plates_fallback(mock_yolo, mock_ocr_cls, sample_image_bytes):
     mock_yolo.return_value = DetectionResult(
@@ -233,7 +233,7 @@ def test_recognize_no_vehicle_detected_multiple_plates_fallback(mock_yolo, mock_
     assert [r.plate for r in response.results] == ["DL01AB1234", "MH12AB1234", "RJ09GA0165"]
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_single_vehicle_multiple_plates(mock_yolo, mock_ocr_cls, sample_image_bytes):
     dummy_crop = Image.new("RGB", (100, 100))
@@ -261,7 +261,7 @@ def test_recognize_single_vehicle_multiple_plates(mock_yolo, mock_ocr_cls, sampl
     assert [r.plate for r in resp.results] == ["MH12AB1234", "MH12CD5678"]
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_dual_pass_background_vehicle_and_foreground_plate(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """Test where background truck has no plate, but full-frame finds a plate outside."""
@@ -291,7 +291,7 @@ def test_dual_pass_background_vehicle_and_foreground_plate(mock_yolo, mock_ocr_c
     assert resp.results[0].plate == "BP2A4904"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_motorcycle_and_bicycle(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """Test detection and recognition support for motorcycle and bicycle."""
@@ -338,7 +338,7 @@ def test_recognize_motorcycle_and_bicycle(mock_yolo, mock_ocr_cls, sample_image_
         assert resp_all.results[0].plate == "MH14AB1234" 
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_close_up_vehicle_bumper_plate_association(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """Test close-up vehicle (3.jpg scenario) where box cuts off above bumper but plate aligns in column."""
@@ -373,7 +373,7 @@ def test_close_up_vehicle_bumper_plate_association(mock_yolo, mock_ocr_cls, samp
     assert resp.results[0].plate == "BP2A4904"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_full_frame_ocr_disabled_skips_secondary_pass(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """When crop OCR succeeds, secondary full-frame pass is skipped."""
@@ -398,7 +398,7 @@ def test_full_frame_ocr_disabled_skips_secondary_pass(mock_yolo, mock_ocr_cls, s
     assert resp.results[0].plate == "KA01AB1234"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_full_frame_ocr_disabled_still_runs_zero_vehicle_fallback(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """When 0 vehicles are detected, fallback full-frame OCR still runs."""
@@ -415,7 +415,7 @@ def test_full_frame_ocr_disabled_still_runs_zero_vehicle_fallback(mock_yolo, moc
     assert resp.results[0].plate == "KA01AB1234"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_vehicles_detected_none_plated_triggers_full_frame_fallback(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """When vehicles are detected and none have plates on crop, full-frame OCR fallback triggers."""
@@ -444,7 +444,7 @@ def test_vehicles_detected_none_plated_triggers_full_frame_fallback(mock_yolo, m
     assert resp.results[0].plate == "DL01AB1234"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_vehicles_detected_one_plated_skips_full_frame(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """When multiple vehicles are detected and at least one has a plate, full-frame OCR is skipped."""
@@ -490,7 +490,7 @@ def test_vehicles_detected_one_plated_skips_full_frame(mock_yolo, mock_ocr_cls, 
         assert mock_ocr.recognize.call_count == 2
         assert len(resp_multi.results) == 1
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_closest_vehicle_fallback_to_second_closest(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """When closest vehicle has no plate, fall through to next closest vehicle and skip third."""
@@ -516,7 +516,7 @@ def test_closest_vehicle_fallback_to_second_closest(mock_yolo, mock_ocr_cls, sam
     assert resp.results[0].plate == "UP16AB1234"
 
 
-@patch("app.services.pipeline.PlateRecognizer")
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_unplated_vehicle_returns_empty_results(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """Verify that unplated vehicles produce empty results list."""

@@ -28,5 +28,5 @@ def extract_plates(img_pil: Image.Image, engine_getter: Any, parse_fn: Any) -> l
         suppressed = suppress_overlapping_candidates(candidates)
         if suppressed:
             return [c.info for c in suppressed]
-    return [{"plate": "N/A", "state": "N/A", "raw_text": raw_summary, "confidence": None, "box": None}]
+    return []
 

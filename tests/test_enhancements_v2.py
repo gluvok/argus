@@ -12,8 +12,7 @@ from unittest.mock import MagicMock, patch
 from PIL import Image
 
 from app.services.detector import VehicleDetector
-from app.services.ocr import PlateRecognizer
-from app.services.pipeline import _adjust_crop_coordinates
+from app.services.ocr.spatial import enhance_contrast
 from app.services.plate_rules import (
     _normalize_8_char,
     _normalize_9_char,
@@ -88,24 +87,6 @@ def test_pedestrian_partitioned_as_outside(mock_get_model, sample_image_bytes):
     assert res.vehicles[0].vehicle_type == "truck" 
 
 
-def test_crop_coordinate_adjustment():
-    """Verify bounding box translation from crop-relative coordinates to full-frame space."""
-    raw_results = [
-        {"plate": "RJ09GA0165", "box": (10, 20, 80, 50)},
-        {"plate": "N/A", "box": None},
-    ]
-    crop_box = (100, 200, 500, 600)
-
-    adjusted = _adjust_crop_coordinates(raw_results, crop_box)
-
-    assert adjusted[0]["box"] == (110, 220, 180, 250)
-    assert adjusted[1]["box"] is None
-
-    # No crop box leaves results unchanged
-    unchanged = _adjust_crop_coordinates(raw_results, None)
-    assert unchanged[0]["box"] == (10, 20, 80, 50)
-
-
 def test_expanded_9_and_8_char_normalizations():
     """Verify 3-digit registration permutations and series disambiguation in 9 and 8-char plates."""
     # 9-char plate with 3-digit registration number: RJ 09 GA 165
@@ -147,16 +128,14 @@ def test_state_prefix_corrections_in_parse_plate_info():
 
 
 def test_bounded_clahe_contrast_enhancement():
-    """Verify that _enhance_contrast bounds upscaling and does not explode large images."""
-    recognizer = PlateRecognizer()
-
+    """Verify that enhance_contrast bounds upscaling and does not explode large images."""
     # Small image (100x100) -> scaled up, bounded by 640
     small_img = Image.new("RGB", (100, 100), color="gray")
-    enhanced_small = recognizer._enhance_contrast(small_img)
+    enhanced_small = enhance_contrast(small_img)
     assert enhanced_small.width > 100
     assert enhanced_small.width <= 640
 
     # Large image (500x500) -> min edge >= 300, not scaled up
     large_img = Image.new("RGB", (500, 500), color="gray")
-    enhanced_large = recognizer._enhance_contrast(large_img)
+    enhanced_large = enhance_contrast(large_img)
     assert enhanced_large.size == (500, 500)

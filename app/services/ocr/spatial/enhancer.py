@@ -37,8 +37,8 @@ def enhance_contrast(img: Image.Image) -> Image.Image:
 def retry_contrast(recognizer: Any, img: Image.Image) -> list[dict[str, Any]] | None:
     """Attempt contrast-enhanced OCR pass when initial extraction yields no plate."""
     try:
-        enh = recognizer._extract_plates_from_image_array(recognizer._enhance_contrast(img))
-        if any(r.get("plate") and r.get("plate") != "N/A" for r in enh) or enh:
+        enh = recognizer._extract_plates_from_image_array(enhance_contrast(img))
+        if any(r.get("plate") for r in enh):
             return enh
     except (cv2.error, ValueError, RuntimeError, OSError, TypeError) as e:
         logger.debug(f"Contrast fallback skipped: {e}")
