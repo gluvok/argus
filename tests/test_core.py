@@ -21,6 +21,18 @@ def test_constants_default_values():
     assert constants.SERVER_PORT == 8000
 
 
+def test_ultralytics_config_dir_is_isolated():
+    """YOLO_CONFIG_DIR must be set before ultralytics is imported, or it is ignored."""
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "YOLO_CONFIG_DIR"}
+    code = "import app; from ultralytics.utils import USER_CONFIG_DIR; print(USER_CONFIG_DIR)"
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+    assert os.path.join(".cache", "ultralytics") in out.stdout
+
+
 def test_settings_env_loading(monkeypatch):
     from app.core.config import Settings
 

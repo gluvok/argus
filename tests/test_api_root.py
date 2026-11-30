@@ -51,11 +51,20 @@ async def test_lifespan_warmup_warning():
     from unittest.mock import patch
 
     from app.core.lifespan import lifespan
+    from app.core.logging import logger
     from app.server import app
 
-    with patch("app.core.lifespan.VehicleDetector.get_model", side_effect=RuntimeError("GPU warmup failure")):
-        async with lifespan(app):
-            pass
+    captured: list[str] = []
+    sink_id = logger.add(lambda msg: captured.append(str(msg)), level="INFO")
+    try:
+        with patch("app.core.lifespan.VehicleDetector.get_model", side_effect=RuntimeError("GPU warmup failure")):
+            async with lifespan(app):
+                pass
+    finally:
+        logger.remove(sink_id)
+
+    assert any("WARNING" in msg and "warm" in msg.lower() for msg in captured)
+    assert not any("successfully" in msg for msg in captured)
 
 
 

@@ -1,7 +1,6 @@
 """Application lifecycle management and model pre-warming."""
 
 import asyncio
-import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -15,19 +14,17 @@ from app.services.ocr import warm_up_ocr
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Manage application lifecycle: configure env, init semaphore, and warm up AI models."""
-    yolo_dir = os.path.abspath(constants.YOLO_CONFIG_DIR)
-    os.makedirs(yolo_dir, exist_ok=True)
-    os.environ["YOLO_CONFIG_DIR"] = yolo_dir
-    os.environ.setdefault("CI", "true")
-
+    """Manage application lifecycle: init semaphore and warm up AI models."""
     app.state.inference_semaphore = asyncio.Semaphore(constants.MAX_CONCURRENT_INFERENCES)
 
     logger.info(f"Starting {constants.PROJECT_NAME} v{constants.VERSION}...")
     try:
-        VehicleDetector.warm_up()
-        warm_up_ocr()
-        logger.info("AI models initialized, pre-warmed, and verified successfully.")
+        detector_ok = VehicleDetector.warm_up()
+        ocr_ok = warm_up_ocr()
+        if detector_ok and ocr_ok:
+            logger.info("AI models initialized, pre-warmed, and verified successfully.")
+        else:
+            logger.warning(f"Non-fatal: model warm-up incomplete (detector={detector_ok}, ocr={ocr_ok}).")
     except (RuntimeError, ValueError, OSError, AttributeError, ImportError) as exc:
         logger.warning(f"Non-fatal warning warming models during startup: {exc}")
 
