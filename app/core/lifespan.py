@@ -1,5 +1,7 @@
 """Application lifecycle management and model pre-warming."""
 
+import asyncio
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -12,8 +14,15 @@ from app.services.ocr import warm_up_ocr
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
-    """Manage application lifecycle: warm up AI models on startup and log shutdown."""
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    """Manage application lifecycle: configure env, init semaphore, and warm up AI models."""
+    yolo_dir = os.path.abspath(constants.YOLO_CONFIG_DIR)
+    os.makedirs(yolo_dir, exist_ok=True)
+    os.environ["YOLO_CONFIG_DIR"] = yolo_dir
+    os.environ.setdefault("CI", "true")
+
+    app.state.inference_semaphore = asyncio.Semaphore(constants.MAX_CONCURRENT_INFERENCES)
+
     logger.info(f"Starting {constants.PROJECT_NAME} v{constants.VERSION}...")
     try:
         VehicleDetector.warm_up()
