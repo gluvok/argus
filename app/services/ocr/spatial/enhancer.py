@@ -1,5 +1,6 @@
 """CLAHE contrast enhancement and resolution upscaling for low-contrast images."""
 
+from collections.abc import Callable
 from typing import Any
 
 import cv2
@@ -34,10 +35,13 @@ def enhance_contrast(img: Image.Image) -> Image.Image:
     return Image.fromarray(enhanced_rgb)
 
 
-def retry_contrast(recognizer: Any, img: Image.Image) -> list[dict[str, Any]] | None:
+def retry_contrast(
+    extract: Callable[[Image.Image], list[dict[str, Any]]],
+    img: Image.Image,
+) -> list[dict[str, Any]] | None:
     """Attempt contrast-enhanced OCR pass when initial extraction yields no plate."""
     try:
-        enh = recognizer._extract_plates_from_image_array(enhance_contrast(img))
+        enh = extract(enhance_contrast(img))
         if any(r.get("plate") for r in enh):
             return enh
     except (cv2.error, ValueError, RuntimeError, OSError, TypeError) as e:
