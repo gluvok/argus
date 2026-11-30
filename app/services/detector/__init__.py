@@ -1,8 +1,8 @@
 """Stage 1: YOLO26 Vehicle Detection and Cropper."""
 
+from app.services.detector.detector import VehicleDetector  # isort: skip  (must precede ultralytics)
 from ultralytics import YOLO
 
-from app.services.detector.detector import VehicleDetector
 from app.services.detector.geometry import (
     BoundingBox,
     box_iou,

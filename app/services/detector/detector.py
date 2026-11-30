@@ -4,9 +4,10 @@ import threading
 
 import numpy as np
 from PIL import Image
+
+from app.core import constants  # isort: skip  (sets YOLO_CONFIG_DIR, must precede ultralytics)
 from ultralytics import YOLO
 
-from app.core import constants
 from app.core.contracts import ensure, require
 from app.schemas import DetectedVehicle, DetectionResult
 from app.services.detector.geometry import BoundingBox

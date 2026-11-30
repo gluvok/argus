@@ -213,13 +213,13 @@ def test_hsrp_misread_and_phone_contact_prefixes():
 def test_candidate_ranking_prioritizes_bumper():
     """Verify that candidate sorting prioritizes lower bumper plate over rooftop decal."""
     from app.schemas import OCRToken
+    from app.services.ocr.spatial import collect_candidates
 
     # Two tokens with same rank & confidence: roof decal (y=100) vs bumper plate (y=800)
     tok_roof = OCRToken(text="RJ09GA0165", score=0.95, cx=50.0, cy=100.0, box=(40, 90, 60, 110))
     tok_bumper = OCRToken(text="MH12AB1234", score=0.95, cx=50.0, cy=800.0, box=(40, 790, 60, 810))
 
-    recognizer = PlateRecognizer()
-    candidates = recognizer._collect_candidates([tok_roof, tok_bumper], [], [], "summary")
+    candidates = collect_candidates([tok_roof, tok_bumper], [], [], "summary")
     assert len(candidates) >= 2
     candidates.sort(key=lambda c: (-c.rank, c.confidence, c.y_pos), reverse=True)
     # Bumper candidate (y=800) must be sorted ahead of roof candidate (y=100)

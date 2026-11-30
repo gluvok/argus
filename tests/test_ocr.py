@@ -140,6 +140,7 @@ def test_ocr_geometry_and_clustering_edge_cases():
     from app.services.ocr import OCRToken
     from app.services.ocr.spatial import (
         build_spatial_pairs,
+        collect_candidates,
         compute_token_bounds,
         get_box_geometry,
         is_same_horizontal_line,
@@ -171,11 +172,9 @@ def test_ocr_geometry_and_clustering_edge_cases():
     # 4. compute_token_bounds with no valid boxes
     assert compute_token_bounds([tok_a, tok_b]) is None
 
-    # 5. _collect_candidates when parse_plate_info returns None
-    with patch("app.services.ocr.recognizer._parse_plate_info", return_value=None):
-        tok_valid = OCRToken(text="MH12AB1234", score=0.95, cx=10.0, cy=10.0, box=(0, 0, 10, 10))
-        cands = PlateRecognizer()._collect_candidates([tok_valid], [], [], "MH12AB1234")
-        assert cands == []
+    # 5. collect_candidates when the parser rejects every candidate
+    tok_valid = OCRToken(text="MH12AB1234", score=0.95, cx=10.0, cy=10.0, box=(0, 0, 10, 10))
+    assert collect_candidates([tok_valid], [], [], "MH12AB1234", lambda _: None) == []
 
 
 @patch("app.services.ocr.spatial.enhancer.enhance_contrast")

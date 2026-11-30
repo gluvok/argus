@@ -45,8 +45,8 @@ EXIF orientation is applied before inference. The filename is only used for logg
 | `results` | `PlateResult[]` | Validated, de-duplicated plates. **Empty list = no plate found; still `200`.** |
 | `results[].plate` | `string` | Normalised Indian registration: uppercase `[A-Z0-9]`, no spaces/dashes, HSRP `IND` prefix stripped. Matches `INDIAN_PLATE_REGEX` (§3.4) with a known state code. |
 | `results[].vehicle_box` | `[x1, y1, x2, y2]` int, or `null` | Vehicle bounding box in original-image pixel coords (post-EXIF-rotation). `null` when the plate came from a full-frame tier (2 or 4). |
-| `results[].execution_time_ms` | `float` | Currently always equal to the top-level value (overwritten in `pipeline/response.py`). Not a per-plate timing. |
-| `execution_time_ms` | `float` | Wall time of `recognize_plate_image` (decode + cascade), 2 dp. Excludes upload read, validation, and semaphore queueing. |
+| `results[].execution_time_ms` | `float` | Currently always equal to the top-level value (overwritten in `pipeline/orchestrator.py`). Not a per-plate timing. |
+| `execution_time_ms` | `float` | Wall time of `recognize_plate_image` (the cascade), 2 dp. Excludes upload read, validation + decode, and semaphore queueing. |
 
 Not in the response: per-plate confidence, plate bounding box, state name, which tier matched, raw OCR text. RapidOCR computes `state`/`confidence`/`box`/`raw_text` internally but `PlateResult` drops them. A consumer needing them requires a schema change in Argus.
 
@@ -96,7 +96,7 @@ Source: `app/api/errors.py`, `app/core/exceptions.py`. Every Argus-handled error
 | 500 | `ANPRServiceError` | base domain error (not raised directly today) | Yes |
 | 404 / 405 | — | unknown route / wrong method: Starlette default body `{"detail": "..."}`, **not** `APIErrorResponse` | No |
 
-Validation order for `/recognize`: content-type → empty → format sniff (all before the semaphore) → full decode (inside the worker).
+Validation order for `/recognize`: content-type → empty → format sniff → full decode, all in `decode_image` in a worker thread before the semaphore.
 
 The whole body is read into memory; there is no streaming cap at the HTTP layer.
 
@@ -122,11 +122,10 @@ sequenceDiagram
 
     C->>MW: multipart file
     MW->>R: request
-    R->>V: validate_image_upload(bytes, content_type)
-    V-->>R: 400 on failure
+    R->>V: asyncify(decode_image)(bytes, content_type)
+    V-->>R: RGB PIL (EXIF-transposed), or 400 on failure
     R->>S: acquire
     R->>O: asyncify(recognize_plate_image) (worker thread)
-    O->>V: decode_image → RGB PIL (EXIF-transposed)
     O->>D: detect(img) conf≥0.35, imgsz 640
     D-->>O: vehicles sorted by box area desc
     alt vehicles found

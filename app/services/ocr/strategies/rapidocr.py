@@ -18,18 +18,12 @@ class RapidOCREngine:
 
     name: str = "RapidOCR"
 
-    def __init__(self, recognizer: PlateRecognizer | None = None) -> None:
-        self.recognizer = recognizer
-
-    def _rec(self) -> PlateRecognizer:
-        return self.recognizer if self.recognizer is not None else PlateRecognizer()
-
     def scan_vehicle(self, vehicle: DetectedVehicle) -> list[PlateResult]:
         """Scan a single vehicle crop with RapidOCR."""
         if vehicle.crop is None:
             return []
         try:
-            raw = self._rec().recognize(vehicle.crop)
+            raw = PlateRecognizer().recognize(vehicle.crop)
             return validate_plate_results(raw, vehicle_box=vehicle.box)
         except _OCR_ERRORS as exc:
             logger.error(f"RapidOCR crop scan failed: {exc}")
@@ -43,7 +37,7 @@ class RapidOCREngine:
         """Execute full-frame RapidOCR fallback."""
         logger.info(f"Running full-frame RapidOCR fallback on '{filename}'")
         try:
-            raw = self._rec().recognize(image)
+            raw = PlateRecognizer().recognize(image)
             return validate_plate_results(raw)
         except _OCR_ERRORS as exc:
             logger.error(f"Full-frame OCR failed on '{filename}': {exc}")

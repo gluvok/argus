@@ -259,7 +259,6 @@ _EXPECTED_ACTIVE_FILES = {
     "services/image_processing/__init__.py",
     "services/image_processing/constants.py",
     "services/image_processing/loader.py",
-    "services/image_processing/security.py",
     "services/image_processing/transformer.py",
     "services/ocr/__init__.py",
     "services/ocr/extractor.py",

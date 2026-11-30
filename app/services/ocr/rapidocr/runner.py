@@ -1,6 +1,7 @@
 """Execute RapidOCR inference and extract raw bounding tokens."""
 
 import threading
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -14,10 +15,10 @@ from app.services.ocr.spatial.geometry import get_box_geometry
 _rapid_lock = threading.Lock()
 
 
-def run_rapidocr_inference(img_pil: Image.Image, engine_getter: Any = None) -> list[OCRToken]:
+def run_rapidocr_inference(img_pil: Image.Image, engine_getter: Callable[[], Any] | None = None) -> list[OCRToken]:
     """Execute RapidOCR engine and return bounding tokens sorted vertically."""
     try:
-        eng = engine_getter() if callable(engine_getter) else (engine_getter or get_rapidocr_engine())
+        eng = (engine_getter or get_rapidocr_engine)()
         with _rapid_lock:
             res = eng(np.array(img_pil))
         txts = getattr(res, "txts", None) if res else None

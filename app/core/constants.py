@@ -1,5 +1,6 @@
 """System tuning parameters, server defaults, and operational thresholds."""
 
+import os
 from importlib.metadata import PackageNotFoundError, version
 
 try:
@@ -31,3 +32,9 @@ VEHICLE_IOU_THRESH = 0.50
 # Concurrency & Engine Settings
 MAX_CONCURRENT_INFERENCES = 4
 OPENVINO_NUM_THREADS = 4
+
+# Ultralytics reads these once, when it is first imported: this module must be imported before it.
+_yolo_dir = os.path.abspath(YOLO_CONFIG_DIR)
+os.makedirs(_yolo_dir, exist_ok=True)
+os.environ["YOLO_CONFIG_DIR"] = _yolo_dir
+os.environ.setdefault("CI", "true")

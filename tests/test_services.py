@@ -184,20 +184,20 @@ def test_inspect_image_unsupported_format_and_bomb():
     from PIL import Image
 
     from app.core.exceptions import InvalidImageError
-    from app.services.image_processing import probe_image
+    from app.services.image_processing import decode_image
 
     # Create GIF in memory
     buf = io.BytesIO()
     Image.new("RGB", (20, 20)).save(buf, format="GIF")
     with pytest.raises(InvalidImageError, match="Unsupported image format"):
-        probe_image(buf.getvalue())
+        decode_image(buf.getvalue())
 
     # DecompressionBombError handling
     with (
         patch("PIL.Image.open", side_effect=Image.DecompressionBombError("Bomb detected")),
         pytest.raises(InvalidImageError, match="Image dimensions exceed permitted budget"),
     ):
-        probe_image(b"dummy")
+        decode_image(b"dummy")
 
 
 
