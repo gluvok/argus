@@ -42,7 +42,7 @@ Optional `.env` in the working directory (see `.env.example`):
 |---|---|---|
 | `ENABLE_MULTI_VEHICLE_OCR` | `false` | `true` returns plates from every vehicle in the frame instead of stopping at the first vehicle with a match |
 
-Thresholds, upload limits, host and port are code constants in `app/core/constants.py`.
+Thresholds, host and port are code constants in `app/core/constants.py`.
 
 ### Checks (run before every push)
 
@@ -60,7 +60,7 @@ uv run pytest tests/ -v
 
 ### `POST /recognize`
 
-Multipart upload with one field, `file`: JPEG, PNG, WebP or BMP, up to 8 MB and 50 megapixels.
+Multipart upload with one field, `file`: JPEG, PNG, WebP or BMP.
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/recognize" \

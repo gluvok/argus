@@ -39,7 +39,7 @@ app/api/errors.py          exception → APIErrorResponse mapping
 app/api/dependencies.py    process-wide asyncio.Semaphore(MAX_CONCURRENT_INFERENCES=4)
 app/core/                  constants, config, exceptions, contracts (require/ensure), bounds, lifespan, middleware
 app/schemas.py             internal dataclasses (OCRToken, PlateCandidate, DetectedVehicle) + API models
-app/services/image_processing/  upload validation (security.py), decode + pixel guard (transformer.py, loader.py)
+app/services/image_processing/  upload validation (security.py), decode + EXIF orient (transformer.py, loader.py)
 app/services/detector/     Stage 1: YOLO26 vehicle detection, clamp/dedup/sort
 app/services/ocr/          Stage 2: strategies/ (FastALPROCREngine, RapidOCREngine), spatial/ (RapidOCR token pairing)
 app/services/pipeline/     orchestrator.py = the 4-tier cascade; response.py builds the response
@@ -49,7 +49,7 @@ scripts/                   deploy.py (driver) + deploy_commands.py (pure, unit-t
 
 ## Request path in one breath
 
-`POST /recognize` → `file.read()` → `validate_image_upload` (MIME + 8 MB + format) → semaphore → `asyncify(recognize_plate_image)` in a worker thread → `decode_image` (≤50 MP, EXIF-oriented RGB) → `_execute_cascade` → `_build_response`.
+`POST /recognize` → `file.read()` → `validate_image_upload` (MIME + format) → semaphore → `asyncify(recognize_plate_image)` in a worker thread → `decode_image` (EXIF-oriented RGB) → `_execute_cascade` → `_build_response`.
 
 Cascade (`app/services/pipeline/orchestrator.py`), each tier runs only if all earlier tiers returned nothing:
 1. Fast-ALPR on vehicle crops (largest box first) — `vehicle_box` set.
