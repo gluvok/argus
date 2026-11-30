@@ -46,13 +46,13 @@ class PlateResult(BaseModel):
 
 class RecognitionResponse(BaseModel):
     results: list[PlateResult] = Field(default_factory=list, description="Plate result items")
-    execution_time_ms: float = Field(..., description="Processing duration in milliseconds")
+    execution_time_ms: float = Field(description="Processing duration in milliseconds")
 
 
 class APIErrorResponse(BaseModel):
-    success: bool = Field(False)
-    status_code: int = Field(...)
-    message: str = Field(...)
-    error_type: str = Field(...)
-    details: Any = Field(None)
+    success: bool = False
+    status_code: int
+    message: str
+    error_type: str
+    details: Any = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
