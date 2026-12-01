@@ -215,7 +215,6 @@ Not supported: BH-series (`22BH1234AA`), temporary/trade, diplomatic, and non-In
 |---|---|---|---|
 | `ENABLE_MULTI_VEHICLE_OCR` | env or `.env` in CWD (`pydantic-settings`, `extra="ignore"`) | `false` | `true` → crop tiers scan every vehicle and return all distinct plates instead of stopping at the first vehicle with a hit |
 | `YOLO_CONFIG_DIR` | set by `app/core/constants.py` at import | `<CWD>/.cache/ultralytics` | isolates Ultralytics settings |
-| `CI` | `setdefault` in constants | `true` | suppresses Ultralytics interactive/telemetry behaviour |
 
 Everything else (thresholds, limits, host, port) is a code constant in `app/core/constants.py` and requires a redeploy. `deploy.py` excludes `.env*` from rsync, so a Pi `.env` must be created on-device at `/opt/argus/.env`.
 

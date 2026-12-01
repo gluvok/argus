@@ -26,10 +26,12 @@ def test_ultralytics_config_dir_is_isolated():
     import os
     import subprocess
     import sys
+    from pathlib import Path
 
     env = {k: v for k, v in os.environ.items() if k != "YOLO_CONFIG_DIR"}
     code = "import app; from ultralytics.utils import USER_CONFIG_DIR; print(USER_CONFIG_DIR)"
-    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+    repo_root = Path(__file__).parents[1]
+    out = subprocess.run([sys.executable, "-c", code], env=env, cwd=repo_root, capture_output=True, text=True, check=True)
     assert os.path.join(".cache", "ultralytics") in out.stdout
 
 

@@ -42,8 +42,8 @@ app/schemas.py             internal dataclasses (OCRToken, PlateCandidate, Detec
 app/services/image_processing/  upload validation + single-pass decode (transformer.py), polymorphic RGB loading (loader.py)
 app/services/detector/     Stage 1: YOLO26 vehicle detection, clamp/dedup/sort
 app/services/ocr/          Stage 2: strategies/ (FastALPROCREngine, RapidOCREngine), spatial/ (RapidOCR token pairing)
-app/services/pipeline/     orchestrator.py = the 4-tier cascade; response.py builds the response
-app/services/plate_rules/  Indian plate normalisation + validation (specification pattern in specs/)
+app/services/pipeline/     orchestrator.py = the 4-tier cascade + response building; helpers.py resolves path/bytes input
+app/services/plate_rules/  Indian plate normalisation + validation (expander, normalizers, parser, resolver, filters)
 scripts/                   deploy.py (driver) + deploy_commands.py (pure, unit-tested command templates)
 ```
 
@@ -67,7 +67,7 @@ Crop scans stop at the first vehicle that yields a plate unless `ENABLE_MULTI_VE
 - **Warm-up failures are non-fatal** (`app/core/lifespan.py`): the server starts and `/health` still says `healthy` even if a model failed to load. `/health` is static.
 - **No-plate is success:** `200` with `"results": []`.
 - `constants.VERSION` reports `"dev"` at runtime: there's no `[build-system]`, so `uv sync` never installs `argus` as a distribution for `importlib.metadata` to find.
-- `app/core/constants.py` sets `YOLO_CONFIG_DIR=.cache/ultralytics` and `CI=true` at import time (isolates Ultralytics settings/telemetry). Importing it has side effects, and it must be imported before `ultralytics` (see the `isort: skip` imports in `app/services/detector/`; guarded by `test_ultralytics_config_dir_is_isolated`).
+- `app/core/constants.py` sets `YOLO_CONFIG_DIR=.cache/ultralytics` at import time (keeps Ultralytics settings out of the home directory). Importing it has side effects, and it must be imported before `ultralytics` (see the `isort: skip` imports in `app/services/detector/`; guarded by `test_ultralytics_config_dir_is_isolated`).
 - Plate output is always uppercase alphanumerics, no separators (e.g. `RJ09GA0165`). Extra fields RapidOCR computes (`state`, `confidence`, `box`, `raw_text`) are dropped by `PlateResult`.
 - Small files, one responsibility each; files mostly <100 lines. Prefer extending the existing module over adding layers.
 - Commits: conventional (`fix:`, `test:`, `refactor:`, `feat:`); branches like `fix/<topic>`, `test/<topic>-<issue#>`; PRs into `main`.
