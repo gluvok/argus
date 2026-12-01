@@ -44,3 +44,9 @@ def parse_detections(
 
     return _dedup_vehicles(vehicle_candidates)
 
+
+def count_humans(cls_ids: np.ndarray, confs: np.ndarray, conf_thresh: float) -> int:
+    """Count person detections at or above the confidence threshold."""
+    pairs = bounded(list(zip(cls_ids, confs, strict=False)), dc.MAX_DETECTIONS, "detections")
+    return sum(1 for raw_cls, conf in pairs if int(raw_cls) == dc.PERSON_CLASS_ID and conf >= conf_thresh)
+
