@@ -66,6 +66,7 @@ def test_yolo_detector_human_outside(mock_get_model, sample_image_bytes):
 
     res = VehicleDetector().detect(sample_image_bytes)
     assert len(res.vehicles) == 1
+    assert res.human_count == 1
 
 
 @patch("app.services.detector.VehicleDetector.get_model")
@@ -103,6 +104,7 @@ def test_yolo_detector_multiple_vehicles(mock_get_model, sample_image_bytes):
     res = VehicleDetector().detect(sample_image_bytes)
     assert len(res.vehicles) == 2
     assert {v.vehicle_type for v in res.vehicles} == {"car", "truck"}
+    assert res.human_count == 0
 
 
 def test_normalize_candidate_strings():
@@ -151,6 +153,7 @@ def test_yolo_empty_boxes(mock_get_model, sample_image_bytes):
 
     result = VehicleDetector().detect(sample_image_bytes)
     assert len(result.vehicles) == 0
+    assert result.human_count == 0
 
 
 def test_yolo_get_model_direct():

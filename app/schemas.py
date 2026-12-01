@@ -36,6 +36,7 @@ class DetectedVehicle:
 @dataclass(slots=True)
 class DetectionResult:
     vehicles: list[DetectedVehicle] = field(default_factory=list)
+    human_count: int = 0
 
 
 class PlateResult(BaseModel):
