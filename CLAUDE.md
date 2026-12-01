@@ -66,6 +66,7 @@ Crop scans stop at the first vehicle that yields a plate unless `ENABLE_MULTI_VE
 - **Errors:** raise `InvalidImageError` (400) / `ANPRServiceError` (500) from services; use `require`/`ensure` for invariants (→ 500 `ContractViolation`). RapidOCR tiers swallow engine errors and fall through; Fast-ALPR tiers do **not** — an exception there becomes a 500.
 - **Warm-up failures are non-fatal** (`app/core/lifespan.py`): the server starts and `/health` still says `healthy` even if a model failed to load. `/health` is static.
 - **No-plate is success:** `200` with `"results": []`.
+- **`human_count`** is counted from the Stage 1 YOLO pass (COCO class 0, `HUMAN_CONF_THRESH`), whole frame, every request, regardless of tier; `count_humans` in `app/services/detector/parser.py`.
 - `constants.VERSION` reports `"dev"` at runtime: there's no `[build-system]`, so `uv sync` never installs `argus` as a distribution for `importlib.metadata` to find.
 - `app/core/constants.py` sets `YOLO_CONFIG_DIR=.cache/ultralytics` at import time (keeps Ultralytics settings out of the home directory). Importing it has side effects, and it must be imported before `ultralytics` (see the `isort: skip` imports in `app/services/detector/`; guarded by `test_ultralytics_config_dir_is_isolated`).
 - Plate output is always uppercase alphanumerics, no separators (e.g. `RJ09GA0165`). Extra fields RapidOCR computes (`state`, `confidence`, `box`, `raw_text`) are dropped by `PlateResult`.

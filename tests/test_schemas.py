@@ -21,6 +21,7 @@ def test_recognition_response_valid():
     assert len(resp.results) == 1
     assert resp.results[0].plate == "RJ09GA0165"
     assert resp.results[0].execution_time_ms == 123.45
+    assert RecognitionResponse(execution_time_ms=1.0).human_count == 0
 
 
 def test_detection_result_valid():

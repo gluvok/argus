@@ -35,6 +35,7 @@ def test_recognize_sample_image(client, sample_image_bytes):
     # Plain red box has no vehicle and no plate
     assert validated.results == []
     assert validated.execution_time_ms is not None
+    assert data["human_count"] == 0
 
 
 def test_recognize_real_image_if_present(client):
