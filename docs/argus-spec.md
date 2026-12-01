@@ -36,6 +36,7 @@ EXIF orientation is applied before inference. The filename is only used for logg
   "results": [
     { "plate": "RJ09GA0165", "vehicle_box": [10, 10, 50, 50], "execution_time_ms": 31.42 }
   ],
+  "human_count": 1,
   "execution_time_ms": 31.42
 }
 ```
@@ -46,6 +47,7 @@ EXIF orientation is applied before inference. The filename is only used for logg
 | `results[].plate` | `string` | Normalised Indian registration: uppercase `[A-Z0-9]`, no spaces/dashes, HSRP `IND` prefix stripped. Matches `INDIAN_PLATE_REGEX` (§3.4) with a known state code. |
 | `results[].vehicle_box` | `[x1, y1, x2, y2]` int, or `null` | Vehicle bounding box in original-image pixel coords (post-EXIF-rotation). `null` when the plate came from a full-frame tier (2 or 4). |
 | `results[].execution_time_ms` | `float` | Currently always equal to the top-level value (overwritten in `pipeline/orchestrator.py`). Not a per-plate timing. |
+| `human_count` | `int` | People (COCO `person`, confidence ≥ `HUMAN_CONF_THRESH` 0.35) anywhere in the frame, from the same YOLO pass as vehicle detection. Includes a driver visible through the windscreen and anyone beyond the platform. `0` when none. Independent of which tier read the plate and of `ENABLE_MULTI_VEHICLE_OCR`. |
 | `execution_time_ms` | `float` | Wall time of `recognize_plate_image` (the cascade), 2 dp. Excludes upload read, validation + decode, and semaphore queueing. |
 
 Not in the response: per-plate confidence, plate bounding box, state name, which tier matched, raw OCR text. RapidOCR computes `state`/`confidence`/`box`/`raw_text` internally but `PlateResult` drops them. A consumer needing them requires a schema change in Argus.
@@ -249,4 +251,5 @@ Operations (standard systemd, not wrapped by Argus): `systemctl status argus`, `
 4. Retry only on 5xx (and connection errors while systemd restarts the unit, ~5 s). Never retry 400/422.
 5. Branch on `error_type`, not on `message` text.
 6. Don't rely on `/health` for model readiness.
-7. Any change to `PlateResult` / `RecognitionResponse` in `app/schemas.py` is a breaking contract change — update this spec and both consumers together.
+7. `human_count == 0` means no person was detected in the frame. A driver visible in the cab counts as 1, so "nobody on the scale" is `0` only if drivers step out. Detection can miss people (occlusion, low light): treat a non-zero count as a reliable alert, not `0` as a guarantee.
+8. Any change to `PlateResult` / `RecognitionResponse` in `app/schemas.py` is a breaking contract change — update this spec and both consumers together.

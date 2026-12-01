@@ -47,6 +47,7 @@ class PlateResult(BaseModel):
 
 class RecognitionResponse(BaseModel):
     results: list[PlateResult] = Field(default_factory=list, description="Plate result items")
+    human_count: int = Field(default=0, description="Number of people detected in the frame")
     execution_time_ms: float = Field(description="Processing duration in milliseconds")
 
 
