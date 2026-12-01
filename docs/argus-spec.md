@@ -94,7 +94,7 @@ Source: `app/api/errors.py`, `app/core/exceptions.py`. Every Argus-handled error
 | 400 | `InvalidImageError` | disallowed `Content-Type`; empty body; Pillow format not JPEG/PNG/WEBP/BMP (multi-picture JPEGs, which Pillow reports as MPO, are accepted); bytes not decodable; Pillow `DecompressionBombError` | No — fix input |
 | 422 | `RequestValidationError` | `file` part missing / malformed multipart; `details` = FastAPI `exc.errors()` list | No |
 | 500 | `ContractViolation` | internal `require`/`ensure` invariant failed; `details` = violation message string | Maybe once |
-| 500 | `InternalServerError` | any other unhandled exception — notably **a Fast-ALPR failure in tier 1 or 2** (those tiers have no try/except, so the cascade aborts instead of falling back to RapidOCR) | Yes, with backoff |
+| 500 | `InternalServerError` | any other unhandled exception (for example a YOLO failure in Stage 1). **A Fast-ALPR failure in tier 1 or 2 is not a 500:** it is logged at `ERROR` and the cascade falls back to RapidOCR, so the `200` still carries `human_count` | Yes, with backoff |
 | 500 | `ANPRServiceError` | base domain error (not raised directly today) | Yes |
 | 404 / 405 | — | unknown route / wrong method: Starlette default body `{"detail": "..."}`, **not** `APIErrorResponse` | No |
 
@@ -236,7 +236,7 @@ Everything else (thresholds, limits, host, port) is a code constant in `app/core
 
 Unit (`generate_systemd_unit`): `Type=simple`, `WorkingDirectory=/opt/argus`, `ExecStart=/opt/argus/run.sh`, `Restart=always`, `RestartSec=5`, `Environment=PYTHONUNBUFFERED=1`, `After=network.target`, `WantedBy=multi-user.target`. Loopback-only binding is guarded by tests in `tests/test_deploy.py` added in PR #28 (pending merge).
 
-**Model weights not in the repo:** Fast-ALPR downloads its plate detector and OCR model on first initialisation into `~/.cache/open-image-models/` and `~/.cache/fast-plate-ocr/` of the service user. The Pi needs internet on first start, or those directories must be pre-seeded. If the download fails, warm-up logs a warning, `/health` stays `healthy`, and the first `/recognize` that reaches tier 1 returns 500.
+**Model weights not in the repo:** Fast-ALPR downloads its plate detector and OCR model on first initialisation into `~/.cache/open-image-models/` and `~/.cache/fast-plate-ocr/` of the service user. The Pi needs internet on first start, or those directories must be pre-seeded. If the download fails, warm-up logs a warning, `/health` stays `healthy`, and every `/recognize` logs a Fast-ALPR `ERROR` and answers from the slower RapidOCR tiers (tier 3/4 latency, lower accuracy) until the models are available.
 
 **CI release path** (`.github/workflows/nuitka.yml`): after `CI` succeeds on `main` (or on a `v*` tag / manual run), the same Nuitka command runs on `ubuntu-26.04-arm` and an orphan `release` branch is force-pushed with `app.*.so`, `pyproject.toml`, `uv.lock`, `README.md`, `.python-version`, `yolo26n_openvino_model/`, `yolo26n.onnx`, and `scripts/`. `deploy.py` does not consume this branch — it compiles on-device.
 

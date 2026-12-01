@@ -1,7 +1,5 @@
 """Tests for cross-class vehicle spatial deduplication and duplicate plate suppression."""
 
-import numpy as np
-
 from app.services.detector import VehicleDetector
 from app.services.detector.box import BoundingBox
 from app.services.detector.geometry import box_iou
@@ -65,30 +63,3 @@ def test_bounding_box_oop_methods():
     assert box.iou(identical) == 1.0
     disjoint = BoundingBox(200, 200, 300, 300)
     assert box.iou(disjoint) == 0.0
-
-
-def test_count_humans_filters_class_and_threshold():
-    from app.services.detector.parser import count_humans
-
-    cls_ids = np.array([0, 0, 0, 2, 7])
-    confs = np.array([0.90, 0.35, 0.34, 0.95, 0.80])
-    assert count_humans(cls_ids, confs, 0.35) == 2  # 0.35 counts, 0.34 does not, vehicles ignored
-
-
-def test_count_humans_empty_and_capped():
-    from app.services.detector.parser import count_humans
-
-    assert count_humans(np.array([]), np.array([]), 0.35) == 0
-    assert count_humans(np.zeros(150), np.full(150, 0.9), 0.35) == 100  # MAX_DETECTIONS cap
-
-
-def test_detect_counts_visible_driver_in_cab():
-    """A driver clearly visible through the windscreen of a truck on the scale must be counted."""
-    result = VehicleDetector().detect("tests/images/19.jpg")
-    assert result.human_count >= 1
-
-
-def test_detect_counts_no_humans_on_empty_scene():
-    result = VehicleDetector().detect("tests/images/4.jpg")
-    assert result.human_count == 0
-

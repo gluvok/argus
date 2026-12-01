@@ -138,7 +138,7 @@ journalctl -u argus -f
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `/health` is fine but `/recognize` returns 500 | Fast-ALPR models failed to download on first start | Give the Pi internet once and restart the service, or pre-seed `~/.cache/open-image-models` and `~/.cache/fast-plate-ocr` for the service user |
+| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR tier failed` | Fast-ALPR models failed to download on first start | Give the Pi internet once and restart the service, or pre-seed `~/.cache/open-image-models` and `~/.cache/fast-plate-ocr` for the service user |
 | `200` with `results: []` on a clear plate | Plate format not supported (e.g. BH-series), or the text was filtered as a decal | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
 | Requests queue up under load | Only 4 inferences run at once (`MAX_CONCURRENT_INFERENCES`) | Send one request per camera trigger; set a client timeout |
 | Can't reach the service from another machine | Bound to loopback by design | Call it from the same host |

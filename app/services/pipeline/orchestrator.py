@@ -1,9 +1,12 @@
 """ANPR Pipeline Orchestrator: vehicle-first 4-tier cascaded fallback."""
 
 import time
+from collections.abc import Callable
+from typing import Any
 
 from PIL import Image
 
+from app.core.exceptions import ANPRServiceError
 from app.core.logging import logger
 from app.schemas import PlateResult, RecognitionResponse
 from app.services.detector import VehicleDetector
@@ -20,6 +23,15 @@ def _build_response(results: list[PlateResult], start_time: float, human_count: 
     return RecognitionResponse(results=results, human_count=human_count, execution_time_ms=elapsed)
 
 
+def _fast_alpr_or_empty(scan: Callable[..., list[PlateResult]], *args: Any) -> list[PlateResult]:
+    """Run a Fast-ALPR tier; on engine failure log it and fall through so the response still carries human_count."""
+    try:
+        return scan(*args)
+    except ANPRServiceError as exc:
+        logger.error(f"[pipeline] Fast-ALPR tier failed, falling back: {exc}")
+        return []
+
+
 def _execute_cascade(prepared_img: Image.Image, filename: str) -> tuple[list[PlateResult], int]:
     """Execute cascaded ANPR with vehicle detection and 4-tier fallbacks."""
     detection = VehicleDetector().detect(prepared_img)
@@ -29,12 +41,12 @@ def _execute_cascade(prepared_img: Image.Image, filename: str) -> tuple[list[Pla
     fast_alpr = FastALPROCREngine()
     if vehicles:
         logger.info(f"[pipeline] Tier 1: Scanning {len(vehicles)} vehicle crop(s) via Fast-ALPR")
-        if results := fast_alpr.scan_crops(vehicles):
+        if results := _fast_alpr_or_empty(fast_alpr.scan_crops, vehicles):
             logger.info(f"[pipeline] Tier 1 matched {len(results)} plate(s): {[r.plate for r in results]}")
             return results, humans
 
     logger.info("[pipeline] Tier 2: Running Full-Frame Fast-ALPR fallback")
-    if plates := fast_alpr.scan_full_frame(prepared_img):
+    if plates := _fast_alpr_or_empty(fast_alpr.scan_full_frame, prepared_img):
         logger.info(f"[pipeline] Tier 2 matched {len(plates)} plate(s): {[r.plate for r in plates]}")
         return plates, humans
 

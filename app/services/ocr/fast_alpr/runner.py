@@ -6,6 +6,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from app.core.exceptions import ANPRServiceError
 from app.schemas import PlateResult
 from app.services.image_processing import ImageInput, load_rgb
 from app.services.ocr.fast_alpr.engine import get_fast_alpr_engine
@@ -23,16 +24,16 @@ def _calc_conf(ocr_res: Any) -> float:
 
 def run_fast_alpr(img_bgr: np.ndarray) -> list[str]:
     """Run Fast-ALPR on a BGR image/crop, sort by confidence, validate Indian plates."""
-    alpr = get_fast_alpr_engine()
-    detections = alpr.detector.predict(img_bgr)
-    if not detections:
-        return []
     candidates: list[tuple[float, str]] = []
-    for det in detections:
-        crop = compute_padded_crop(img_bgr, det.bounding_box)
-        ocr_res = alpr.ocr.predict(crop)
-        if ocr_res and ocr_res.text:
-            candidates.append((_calc_conf(ocr_res), ocr_res.text))
+    try:
+        alpr = get_fast_alpr_engine()
+        for det in alpr.detector.predict(img_bgr) or []:
+            crop = compute_padded_crop(img_bgr, det.bounding_box)
+            ocr_res = alpr.ocr.predict(crop)
+            if ocr_res and ocr_res.text:
+                candidates.append((_calc_conf(ocr_res), ocr_res.text))
+    except Exception as exc:  # onnxruntime errors derive from Exception directly
+        raise ANPRServiceError(f"Fast-ALPR engine failed: {exc}") from exc
     candidates.sort(key=lambda x: x[0], reverse=True)
     valid_plates: list[str] = []
     for _, raw_text in candidates:
