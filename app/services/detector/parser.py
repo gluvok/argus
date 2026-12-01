@@ -47,6 +47,7 @@ def parse_detections(
 
 def count_humans(cls_ids: np.ndarray, confs: np.ndarray, conf_thresh: float) -> int:
     """Count person detections at or above the confidence threshold."""
-    pairs = bounded(list(zip(cls_ids, confs, strict=False)), dc.MAX_DETECTIONS, "detections")
+    # Same cap as parse_detections, which already logs when it is exceeded.
+    pairs = zip(cls_ids[: dc.MAX_DETECTIONS], confs[: dc.MAX_DETECTIONS], strict=False)
     return sum(1 for raw_cls, conf in pairs if int(raw_cls) == dc.PERSON_CLASS_ID and conf >= conf_thresh)
 
