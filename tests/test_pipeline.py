@@ -532,3 +532,29 @@ def test_unplated_vehicle_returns_empty_results(mock_yolo, mock_ocr_cls, sample_
 
     resp = recognize_plate_image(sample_image_bytes, filename="bus.jpg")
     assert resp.results == []
+
+
+@patch("app.services.ocr.strategies.FastALPROCREngine.scan_crops")
+@patch("app.services.pipeline.VehicleDetector.detect")
+def test_human_count_present_on_tier1_hit(mock_detect, mock_scan_crops, sample_image_bytes):
+    from app.schemas import PlateResult
+
+    car = DetectedVehicle(vehicle_type="car", box=(10, 10, 90, 90), crop=Image.new("RGB", (80, 80)), crop_box=(10, 10, 90, 90))
+    mock_detect.return_value = DetectionResult(vehicles=[car], human_count=2)
+    mock_scan_crops.return_value = [PlateResult(plate="RJ09GA0165", vehicle_box=(10, 10, 90, 90))]
+
+    resp = recognize_plate_image(sample_image_bytes, filename="tier1.jpg")
+    assert resp.results[0].plate == "RJ09GA0165"
+    assert resp.human_count == 2
+
+
+@patch("app.services.ocr.strategies.RapidOCREngine.scan_full_frame", return_value=[])
+@patch("app.services.ocr.strategies.FastALPROCREngine.scan_full_frame", return_value=[])
+@patch("app.services.pipeline.VehicleDetector.detect")
+def test_human_count_present_when_no_plate(mock_detect, _fast, _rapid, sample_image_bytes):
+    mock_detect.return_value = DetectionResult(vehicles=[], human_count=1)
+
+    resp = recognize_plate_image(sample_image_bytes, filename="nobody_plate.jpg")
+    assert resp.results == []
+    assert resp.human_count == 1
+

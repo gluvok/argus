@@ -22,6 +22,8 @@ CORS_ALLOW_HEADERS: list[str] = ["*"]
 YOLO_MODEL_NAME = "yolo26n_openvino_model"
 YOLO_CONFIG_DIR = ".cache/ultralytics"
 VEHICLE_CONF_THRESH = 0.35
+# Lower than vehicles: a missed person on the scale is worse than a false alarm (drivers in cabs score ~0.32).
+HUMAN_CONF_THRESH = 0.30
 DEFAULT_YOLO_IMGSZ = 640
 YOLO_AGNOSTIC_NMS = True
 

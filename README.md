@@ -75,12 +75,14 @@ curl -X POST "http://127.0.0.1:8000/recognize" \
   "results": [
     { "plate": "RJ09GA0165", "vehicle_box": [10, 10, 50, 50], "execution_time_ms": 31.42 }
   ],
+  "human_count": 1,
   "execution_time_ms": 31.42
 }
 ```
 
 - `plate`: uppercase, no separators.
 - `vehicle_box`: `[x1, y1, x2, y2]` in image pixels, or `null` when the plate came from a full-frame tier.
+- `human_count`: people detected anywhere in the frame (a visible driver counts), `0` when none.
 - **No plate found still returns `200` with `"results": []`.**
 - Every response carries an `X-Process-Time-Ms` header.
 
