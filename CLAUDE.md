@@ -49,7 +49,7 @@ scripts/                   deploy.py (driver) + deploy_commands.py (pure, unit-t
 
 ## Request path in one breath
 
-`POST /recognize` → `file.read()` → `asyncify(decode_image)` (MIME + format check, EXIF-oriented RGB, one decode) → semaphore → `asyncify(recognize_plate_image)` in a worker thread → `_execute_cascade` → `_build_response`.
+`POST /recognize` → `file.read()` → semaphore → `asyncify(decode_image)` (MIME + format check, EXIF-oriented RGB, one decode) → `asyncify(recognize_plate_image)` in a worker thread → `_execute_cascade` → `_build_response`.
 
 Cascade (`app/services/pipeline/orchestrator.py`), each tier runs only if all earlier tiers returned nothing:
 1. Fast-ALPR on vehicle crops (largest box first) — `vehicle_box` set.

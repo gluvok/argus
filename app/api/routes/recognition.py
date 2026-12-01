@@ -20,8 +20,8 @@ async def recognize_plate(
 ) -> RecognitionResponse:
     """Process an uploaded vehicle image through the 4-Tier Cascaded ANPR Pipeline."""
     image_bytes = await file.read()
-    rgb_image = await asyncify(decode_image)(image_bytes, file.content_type)
     async with semaphore:
+        rgb_image = await asyncify(decode_image)(image_bytes, file.content_type)
         return await asyncify(recognize_plate_image)(
             rgb_image,
             filename=file.filename or "image.jpg",

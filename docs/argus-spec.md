@@ -89,14 +89,14 @@ Source: `app/api/errors.py`, `app/core/exceptions.py`. Every Argus-handled error
 
 | HTTP | `error_type` | Raised when | Retry? |
 |---|---|---|---|
-| 400 | `InvalidImageError` | disallowed `Content-Type`; empty body; Pillow format not JPEG/PNG/WEBP/BMP; bytes not decodable; Pillow `DecompressionBombError` | No — fix input |
+| 400 | `InvalidImageError` | disallowed `Content-Type`; empty body; Pillow format not JPEG/PNG/WEBP/BMP (multi-picture JPEGs, which Pillow reports as MPO, are accepted); bytes not decodable; Pillow `DecompressionBombError` | No — fix input |
 | 422 | `RequestValidationError` | `file` part missing / malformed multipart; `details` = FastAPI `exc.errors()` list | No |
 | 500 | `ContractViolation` | internal `require`/`ensure` invariant failed; `details` = violation message string | Maybe once |
 | 500 | `InternalServerError` | any other unhandled exception — notably **a Fast-ALPR failure in tier 1 or 2** (those tiers have no try/except, so the cascade aborts instead of falling back to RapidOCR) | Yes, with backoff |
 | 500 | `ANPRServiceError` | base domain error (not raised directly today) | Yes |
 | 404 / 405 | — | unknown route / wrong method: Starlette default body `{"detail": "..."}`, **not** `APIErrorResponse` | No |
 
-Validation order for `/recognize`: content-type → empty → format sniff → full decode, all in `decode_image` in a worker thread before the semaphore.
+Validation order for `/recognize`: content-type → empty → format sniff → full decode, all in `decode_image` in a worker thread while holding a semaphore slot, so at most `MAX_CONCURRENT_INFERENCES` uploads are decoded at once. An invalid upload therefore waits for a slot before it gets its 400.
 
 The whole body is read into memory; there is no streaming cap at the HTTP layer.
 
@@ -122,9 +122,9 @@ sequenceDiagram
 
     C->>MW: multipart file
     MW->>R: request
+    R->>S: acquire
     R->>V: asyncify(decode_image)(bytes, content_type)
     V-->>R: RGB PIL (EXIF-transposed), or 400 on failure
-    R->>S: acquire
     R->>O: asyncify(recognize_plate_image) (worker thread)
     O->>D: detect(img) conf≥0.35, imgsz 640
     D-->>O: vehicles sorted by box area desc
