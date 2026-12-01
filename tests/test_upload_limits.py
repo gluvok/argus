@@ -42,5 +42,21 @@ def test_small_image_is_not_upscaled():
 
 
 def test_undecodable_bytes_raise_invalid_image():
-    with pytest.raises(InvalidImageError):
+    with pytest.raises(InvalidImageError) as exc_info:
         decode_image(b"this is not an image")
+    # The message goes to the client: no object repr or memory address.
+    assert "BytesIO" not in exc_info.value.message
+    assert "0x" not in exc_info.value.message
+
+
+def test_multi_picture_jpeg_is_accepted():
+    """Cameras that embed a second picture produce JPEGs Pillow reports as MPO."""
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), "red").save(buf, format="MPO", save_all=True, append_images=[Image.new("RGB", (64, 48), "blue")])
+    out = decode_image(buf.getvalue(), "image/jpeg")
+    assert out.mode == "RGB"
+    assert out.size == (64, 48)

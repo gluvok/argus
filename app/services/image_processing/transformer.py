@@ -2,7 +2,7 @@
 
 import io
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.exceptions import InvalidImageError
 from app.services.image_processing.constants import (
@@ -36,5 +36,7 @@ def decode_image(image_bytes: bytes, content_type: str | None = None) -> Image.I
         raise InvalidImageError(f"Image dimensions exceed permitted budget: {exc}") from exc
     except InvalidImageError:
         raise
+    except UnidentifiedImageError as exc:
+        raise InvalidImageError("Uploaded file is not a valid image.") from exc
     except Exception as exc:
         raise InvalidImageError(f"Uploaded file is not a valid image: {exc}") from exc

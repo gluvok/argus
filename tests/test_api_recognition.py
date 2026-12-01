@@ -110,3 +110,24 @@ def test_recognize_accepts_valid_png(client, sample_png_bytes):
     validated = RecognitionResponse.model_validate(data)
     assert validated.execution_time_ms is not None
     assert isinstance(validated.results, list)
+
+
+def test_recognize_decodes_upload_inside_semaphore(client, sample_image_bytes):
+    """Full-resolution decoding must hold an inference slot so memory use stays bounded."""
+    from unittest.mock import patch
+
+    from app.core import constants
+    from app.services.image_processing import decode_image
+
+    free_slots: list[int] = []
+
+    def recording_decode(image_bytes, content_type=None):
+        free_slots.append(client.app.state.inference_semaphore._value)
+        return decode_image(image_bytes, content_type)
+
+    with patch("app.api.routes.recognition.decode_image", recording_decode):
+        response = client.post("/recognize", files={"file": ("a.jpg", sample_image_bytes, "image/jpeg")})
+
+    assert response.status_code == 200
+    assert free_slots == [constants.MAX_CONCURRENT_INFERENCES - 1]
+
