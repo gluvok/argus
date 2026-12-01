@@ -47,7 +47,7 @@ EXIF orientation is applied before inference. The filename is only used for logg
 | `results[].plate` | `string` | Normalised Indian registration: uppercase `[A-Z0-9]`, no spaces/dashes, HSRP `IND` prefix stripped. Matches `INDIAN_PLATE_REGEX` (§3.4) with a known state code. |
 | `results[].vehicle_box` | `[x1, y1, x2, y2]` int, or `null` | Vehicle bounding box in original-image pixel coords (post-EXIF-rotation). `null` when the plate came from a full-frame tier (2 or 4). |
 | `results[].execution_time_ms` | `float` | Currently always equal to the top-level value (overwritten in `pipeline/orchestrator.py`). Not a per-plate timing. |
-| `human_count` | `int` | People (COCO `person`, confidence ≥ `HUMAN_CONF_THRESH` 0.35) anywhere in the frame, from the same YOLO pass as vehicle detection. Includes a driver visible through the windscreen and anyone beyond the platform. `0` when none. Independent of which tier read the plate and of `ENABLE_MULTI_VEHICLE_OCR`. |
+| `human_count` | `int` | People (COCO `person`, confidence ≥ `HUMAN_CONF_THRESH` 0.30) anywhere in the frame, from the same YOLO pass as vehicle detection. Includes a driver visible through the windscreen and anyone beyond the platform. `0` when none. Independent of which tier read the plate and of `ENABLE_MULTI_VEHICLE_OCR`. |
 | `execution_time_ms` | `float` | Wall time of `recognize_plate_image` (the cascade), 2 dp. Excludes upload read, validation + decode, and semaphore queueing. |
 
 Not in the response: per-plate confidence, plate bounding box, state name, which tier matched, raw OCR text. RapidOCR computes `state`/`confidence`/`box`/`raw_text` internally but `PlateResult` drops them. A consumer needing them requires a schema change in Argus.
@@ -162,6 +162,7 @@ sequenceDiagram
 - Classes kept: `1 bicycle`, `2 car`, `3 motorcycle`, `5 bus`, `7 truck`. Anything else (tractors, carts) yields zero vehicles, which is why full-frame tiers exist.
 - Filters: `conf ≥ VEHICLE_CONF_THRESH (0.35)`; box area ≥ `MIN_VEHICLE_BOX_AREA_RATIO (0.01)` of the frame; both edges ≥ `MIN_CROP_EDGE_PX (8)` after clamping; at most `MAX_DETECTIONS (100)` raw detections considered.
 - Dedup: greedy by confidence, drop if IoU > `VEHICLE_IOU_THRESH (0.50)` or either box ≥70% contains the other. Output sorted by area desc ("closest first").
+- People: class `0 person` is counted (not cropped or deduplicated) with `conf ≥ HUMAN_CONF_THRESH (0.30)` and no area or edge filter, giving `human_count`. The model is called with `conf = min(VEHICLE_CONF_THRESH, HUMAN_CONF_THRESH)`, so lowering either threshold takes effect (Ultralytics' own default floor is 0.25).
 - Each vehicle carries a PIL crop of its box. Inference is serialised by a class-level `threading.Lock`.
 
 ### 3.3 Stage 2 — plate engines

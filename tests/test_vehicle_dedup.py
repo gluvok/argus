@@ -80,3 +80,15 @@ def test_count_humans_empty_and_capped():
 
     assert count_humans(np.array([]), np.array([]), 0.35) == 0
     assert count_humans(np.zeros(150), np.full(150, 0.9), 0.35) == 100  # MAX_DETECTIONS cap
+
+
+def test_detect_counts_visible_driver_in_cab():
+    """A driver clearly visible through the windscreen of a truck on the scale must be counted."""
+    result = VehicleDetector().detect("tests/images/19.jpg")
+    assert result.human_count >= 1
+
+
+def test_detect_counts_no_humans_on_empty_scene():
+    result = VehicleDetector().detect("tests/images/4.jpg")
+    assert result.human_count == 0
+

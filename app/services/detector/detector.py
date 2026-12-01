@@ -48,7 +48,9 @@ class VehicleDetector:
         require(img is not None, "_run_detection called with no image")
         model = self.get_model()
         with self._lock:
-            res = next(iter(model(img, imgsz=constants.DEFAULT_YOLO_IMGSZ, agnostic_nms=constants.YOLO_AGNOSTIC_NMS, verbose=False)))
+            # Ultralytics drops boxes below its own conf floor (default 0.25) before we see them.
+            conf_floor = min(constants.VEHICLE_CONF_THRESH, constants.HUMAN_CONF_THRESH)
+            res = next(iter(model(img, imgsz=constants.DEFAULT_YOLO_IMGSZ, conf=conf_floor, agnostic_nms=constants.YOLO_AGNOSTIC_NMS, verbose=False)))
         boxes = getattr(res, "boxes", None)
         if boxes is None or len(boxes) == 0 or not hasattr(boxes, "cls"):
             return [], 0
