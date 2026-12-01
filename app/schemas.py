@@ -30,7 +30,6 @@ class DetectedVehicle:
     vehicle_type: str
     box: tuple[int, int, int, int]
     crop: Any = None
-    crop_box: tuple[int, int, int, int] | None = None
 
 
 @dataclass(slots=True)

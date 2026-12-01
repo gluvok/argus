@@ -17,7 +17,6 @@ def test_recognize_human_and_vehicle(mock_yolo, mock_ocr_cls, sample_image_bytes
                 vehicle_type="car",
                 box=(10, 10, 90, 90),
                 crop=dummy_crop,
-                crop_box=(10, 10, 90, 90),
             )
         ],
     )
@@ -53,13 +52,11 @@ def test_recognize_multiple_vehicles_success(mock_yolo, mock_ocr_cls, sample_ima
                 vehicle_type="car",
                 box=(10, 10, 70, 70),
                 crop=crop_car,
-                crop_box=(10, 10, 70, 70),
             ),
             DetectedVehicle(
                 vehicle_type="truck",
                 box=(100, 100, 180, 180),
                 crop=crop_truck,
-                crop_box=(100, 100, 180, 180),
             ),
         ],
     )
@@ -89,7 +86,6 @@ def test_recognize_vehicle_cropped(mock_yolo, mock_ocr_cls, sample_image_bytes):
                 vehicle_type="car",
                 box=(10, 10, 80, 80),
                 crop=dummy_crop,
-                crop_box=(10, 10, 80, 80),
             )
         ],
     )
@@ -165,7 +161,6 @@ def test_ocr_crop_fallback_and_error_handling(mock_yolo, mock_ocr_cls, sample_im
                 vehicle_type="truck",
                 box=(0, 0, 50, 50),
                 crop=dummy_crop,
-                crop_box=(0, 0, 50, 50),
             )
         ],
     )
@@ -198,7 +193,6 @@ def test_unread_vehicle_plate_is_none(mock_yolo, mock_ocr_cls, sample_image_byte
                 vehicle_type="car",
                 box=(0, 0, 50, 50),
                 crop=dummy_crop,
-                crop_box=(0, 0, 50, 50),
             )
         ],
     )
@@ -243,7 +237,6 @@ def test_recognize_single_vehicle_multiple_plates(mock_yolo, mock_ocr_cls, sampl
                 vehicle_type="truck",
                 box=(10, 10, 100, 100),
                 crop=dummy_crop,
-                crop_box=(10, 10, 100, 100),
             )
         ],
     )
@@ -272,7 +265,6 @@ def test_dual_pass_background_vehicle_and_foreground_plate(mock_yolo, mock_ocr_c
                 vehicle_type="truck",
                 box=(0, 0, 40, 40),
                 crop=dummy_crop,
-                crop_box=(0, 0, 40, 40),
             )
         ],
     )
@@ -303,13 +295,11 @@ def test_recognize_motorcycle_and_bicycle(mock_yolo, mock_ocr_cls, sample_image_
                 vehicle_type="motorcycle",
                 box=(0, 0, 50, 50),
                 crop=crop_moto,
-                crop_box=(0, 0, 50, 50),
             ),
             DetectedVehicle(
                 vehicle_type="bicycle",
                 box=(50, 50, 100, 100),
                 crop=crop_bike,
-                crop_box=(50, 50, 100, 100),
             ),
         ],
     )
@@ -349,7 +339,6 @@ def test_close_up_vehicle_bumper_plate_association(mock_yolo, mock_ocr_cls, samp
                 vehicle_type="truck",
                 box=(5, 0, 1270, 534),
                 crop=dummy_crop,
-                crop_box=(5, 0, 1270, 534),
             )
         ],
     )
@@ -384,7 +373,6 @@ def test_full_frame_ocr_disabled_skips_secondary_pass(mock_yolo, mock_ocr_cls, s
                 vehicle_type="car",
                 box=(0, 0, 40, 40),
                 crop=dummy_crop,
-                crop_box=(0, 0, 40, 40),
             )
         ],
     )
@@ -426,7 +414,6 @@ def test_vehicles_detected_none_plated_triggers_full_frame_fallback(mock_yolo, m
                 vehicle_type="truck",
                 box=(10, 10, 80, 80),
                 crop=dummy_crop,
-                crop_box=(10, 10, 80, 80),
             )
         ],
     )
@@ -455,13 +442,11 @@ def test_vehicles_detected_one_plated_skips_full_frame(mock_yolo, mock_ocr_cls, 
                 vehicle_type="truck",
                 box=(0, 0, 50, 50),
                 crop=dummy_crop,
-                crop_box=(0, 0, 50, 50),
             ),
             DetectedVehicle(
                 vehicle_type="car",
                 box=(50, 50, 100, 100),
                 crop=dummy_crop,
-                crop_box=(50, 50, 100, 100),
             ),
         ],
     )
@@ -497,9 +482,9 @@ def test_closest_vehicle_fallback_to_second_closest(mock_yolo, mock_ocr_cls, sam
     dummy_crop = Image.new("RGB", (50, 50))
     mock_yolo.return_value = DetectionResult(
         vehicles=[
-            DetectedVehicle(vehicle_type="car", box=(0, 0, 100, 100), crop=dummy_crop, crop_box=(0, 0, 100, 100)),
-            DetectedVehicle(vehicle_type="truck", box=(0, 0, 80, 80), crop=dummy_crop, crop_box=(0, 0, 80, 80)),
-            DetectedVehicle(vehicle_type="bus", box=(0, 0, 50, 50), crop=dummy_crop, crop_box=(0, 0, 50, 50)),
+            DetectedVehicle(vehicle_type="car", box=(0, 0, 100, 100), crop=dummy_crop),
+            DetectedVehicle(vehicle_type="truck", box=(0, 0, 80, 80), crop=dummy_crop),
+            DetectedVehicle(vehicle_type="bus", box=(0, 0, 50, 50), crop=dummy_crop),
         ],
     )
     mock_ocr = MagicMock()
@@ -523,7 +508,7 @@ def test_unplated_vehicle_returns_empty_results(mock_yolo, mock_ocr_cls, sample_
     crop = Image.new("RGB", (30, 30))
     mock_yolo.return_value = DetectionResult(
         vehicles=[
-            DetectedVehicle(vehicle_type="bus", box=(0, 0, 30, 30), crop=crop, crop_box=(0, 0, 30, 30)),
+            DetectedVehicle(vehicle_type="bus", box=(0, 0, 30, 30), crop=crop),
         ],
     )
     mock_ocr = MagicMock()
@@ -539,7 +524,7 @@ def test_unplated_vehicle_returns_empty_results(mock_yolo, mock_ocr_cls, sample_
 def test_human_count_present_on_tier1_hit(mock_detect, mock_scan_crops, sample_image_bytes):
     from app.schemas import PlateResult
 
-    car = DetectedVehicle(vehicle_type="car", box=(10, 10, 90, 90), crop=Image.new("RGB", (80, 80)), crop_box=(10, 10, 90, 90))
+    car = DetectedVehicle(vehicle_type="car", box=(10, 10, 90, 90), crop=Image.new("RGB", (80, 80)))
     mock_detect.return_value = DetectionResult(vehicles=[car], human_count=2)
     mock_scan_crops.return_value = [PlateResult(plate="RJ09GA0165", vehicle_box=(10, 10, 90, 90))]
 
