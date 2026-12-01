@@ -1,11 +1,18 @@
 {
-  "version": 1,
+  "version": 2,
   "skills": {
     "fastapi": {
       "source": "fastapi/fastapi",
       "sourceType": "github",
       "skillPath": "fastapi/.agents/skills/fastapi/SKILL.md",
-      "computedHash": "e85d9e223fbc3183b1a599bbe8b02d2edf275d046ff5bcfd14352c92cdff52b3"
+      "computedHash": "2cdf1c7009264dca8b987f78f204a1a6dbf2c9b26caefe51e9613bda58e9104a"
+    },
+    "find-skills": {
+      "source": "vercel-labs/skills",
+      "commit": "6de9f49a6025650df82d05dabae7a0a5c3f254ad",
+      "sourceType": "github",
+      "skillPath": "skills/find-skills/SKILL.md",
+      "computedHash": "7bc223e2aafbdbf6e50ea243ba6ef67fe432bb069ab439fea0390795dac0bf7f"
     }
   }
 }
