@@ -72,6 +72,16 @@ Before completing any task, committing, or pushing code:
 2. If any step fails, fix the root cause and restart the verification loop from step 1.
 3. Never bypass or silence warnings without explicit justification and approval.
 
+## 6. Short Functions
+
+**No function longer than ~60 lines — one printed page.**
+
+Each function should be a logical unit you can understand and verify on its own; one that spans several screens is usually poorly structured.
+- Limit: 60 lines per function, counted from the first decorator to the last line (blank lines, comments and docstrings included). Nested functions count on their own.
+- Applies to `app/`, `scripts/` and `test_direct.py`. Test cases under `tests/` are exempt.
+- If a function grows past the limit, extract helpers. If a module gets crowded, split it into a package with sub-modules (folders and sub-folders) rather than one long file.
+- Enforced by `tests/test_function_length.py`, which runs in `uv run pytest` and the pre-push hook. Don't raise `MAX_FUNCTION_LINES` without approval.
+
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
