@@ -51,7 +51,6 @@ def test_bounding_box_oop_methods():
     assert box.x1 == 10 and box.y1 == 20
     assert box.x2 == 110 and box.y2 == 120
     assert box.area == 10000
-    assert abs(box.aspect_ratio - 1.0) < 1e-4
 
     # Test contains method
     inner = BoundingBox(20, 30, 80, 90)

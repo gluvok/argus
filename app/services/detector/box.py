@@ -27,10 +27,6 @@ class BoundingBox(tuple[int, int, int, int]):
     def area(self) -> int:
         return max(0, self[2] - self[0]) * max(0, self[3] - self[1])
 
-    @property
-    def aspect_ratio(self) -> float:
-        return (self[2] - self[0]) / max(1, self[3] - self[1])
-
     def contains(self, other: tuple[int, int, int, int], threshold: float = 0.80) -> bool:
         ix1, iy1 = max(self[0], other[0]), max(self[1], other[1])
         ix2, iy2 = min(self[2], other[2]), min(self[3], other[3])

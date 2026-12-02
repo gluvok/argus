@@ -64,6 +64,6 @@ class VehicleDetector:
         pil_img = load_rgb(image_input)
         vehicles, human_count = self._run_detection(pil_img, constants.VEHICLE_CONF_THRESH)
         return DetectionResult(
-            vehicles=[DetectedVehicle(vt, b, pil_img.crop(b), b) for vt, b in vehicles],
+            vehicles=[DetectedVehicle(vt, b, pil_img.crop(b)) for vt, b in vehicles],
             human_count=human_count,
         )
