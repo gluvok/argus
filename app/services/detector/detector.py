@@ -11,7 +11,7 @@ from ultralytics import YOLO
 
 from app.core.contracts import ensure, require
 from app.schemas import DetectedVehicle, DetectionResult
-from app.services.detector.geometry import BoundingBox
+from app.services.detector.box import BoundingBox
 from app.services.detector.parser import count_humans, parse_detections
 from app.services.image_processing import ImageInput, load_rgb, make_dummy_frame
 

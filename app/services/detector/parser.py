@@ -5,7 +5,8 @@ import numpy as np
 from app.core import constants as cc
 from app.core.bounds import bounded
 from app.services.detector import constants as dc
-from app.services.detector.geometry import BoundingBox, clamp_box
+from app.services.detector.box import BoundingBox
+from app.services.detector.geometry import clamp_box
 
 
 def _dedup_vehicles(candidates: list[tuple[float, str, BoundingBox]]) -> list[tuple[str, BoundingBox]]:
@@ -50,4 +51,3 @@ def count_humans(cls_ids: np.ndarray, confs: np.ndarray, conf_thresh: float) -> 
     # Same cap as parse_detections, which already logs when it is exceeded.
     pairs = zip(cls_ids[: dc.MAX_DETECTIONS], confs[: dc.MAX_DETECTIONS], strict=False)
     return sum(1 for raw_cls, conf in pairs if int(raw_cls) == dc.PERSON_CLASS_ID and conf >= conf_thresh)
-

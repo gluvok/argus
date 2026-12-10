@@ -25,4 +25,3 @@ def warm_up_ocr() -> bool:
     fast_ok = _warm_up_engine("Fast-ALPR", get_fast_alpr_engine, lambda eng: eng.predict(dummy))
     rapid_ok = _warm_up_engine("RapidOCR", get_rapidocr_engine, lambda eng: eng(dummy))
     return fast_ok and rapid_ok
-

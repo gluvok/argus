@@ -25,4 +25,3 @@ def extract_plates(img_pil: Image.Image, engine_getter: Any, parse_fn: Any) -> l
     candidates = collect_candidates(clean_tokens, lines, pairs, raw_summary, parse_fn)
     candidates.sort(key=lambda c: (round(c.confidence, 2), len(c.info.get("plate", "")), -c.rank, c.y_pos), reverse=True)
     return [c.info for c in suppress_overlapping_candidates(candidates)]
-
