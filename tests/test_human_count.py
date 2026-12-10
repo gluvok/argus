@@ -3,6 +3,7 @@
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from app.core.exceptions import ANPRServiceError
@@ -10,6 +11,7 @@ from app.core.logging import logger
 from app.schemas import DetectedVehicle, DetectionResult
 from app.services.detector import VehicleDetector
 from app.services.detector.parser import count_humans
+from app.services.ocr.fast_alpr.runner import run_fast_alpr
 from app.services.pipeline import recognize_plate_image
 
 
@@ -67,9 +69,6 @@ def test_human_count_survives_fast_alpr_failure(mock_detect, _crops, _full, _rap
 
 def test_fast_alpr_engine_errors_become_service_errors():
     """Engine failures of any type (onnxruntime's derive from Exception) surface as ANPRServiceError."""
-    import pytest
-
-    from app.services.ocr.fast_alpr.runner import run_fast_alpr
 
     class EngineError(Exception):
         pass
@@ -79,3 +78,9 @@ def test_fast_alpr_engine_errors_become_service_errors():
         pytest.raises(ANPRServiceError, match="Fast-ALPR engine failed"),
     ):
         run_fast_alpr(np.zeros((32, 32, 3), dtype=np.uint8))
+
+
+def test_fast_alpr_preprocessing_error_is_wrapped():
+    """A frame cv2 can't convert must fail as ANPRServiceError so the orchestrator falls through to RapidOCR."""
+    with pytest.raises(ANPRServiceError, match="Fast-ALPR engine failed"):
+        run_fast_alpr(np.zeros((32, 32, 2), dtype=np.uint8))

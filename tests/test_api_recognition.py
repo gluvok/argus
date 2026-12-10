@@ -14,6 +14,12 @@ def test_recognize_empty_file(client):
     assert "empty" in data["message"].lower()
 
 
+def test_recognize_text_field_instead_of_file_is_422(client):
+    response = client.post("/recognize", data={"file": "not-a-file"})
+    assert response.status_code == 422
+    assert response.json()["error_type"] == "RequestValidationError"
+
+
 def test_recognize_invalid_image_bytes(client):
     response = client.post(
         "/recognize",

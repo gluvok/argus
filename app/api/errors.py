@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -43,7 +44,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def handle_val_error(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return create_error_response(422, "Request validation error.", "RequestValidationError", exc.errors())
+        return create_error_response(422, "Request validation error.", "RequestValidationError", jsonable_encoder(exc.errors()))
 
     @app.exception_handler(Exception)
     async def handle_generic_error(req: Request, exc: Exception) -> JSONResponse:

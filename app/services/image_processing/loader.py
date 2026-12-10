@@ -11,10 +11,13 @@ from app.core.exceptions import InvalidImageError
 type ImageInput = str | bytes | Image.Image | np.ndarray
 
 
+_TO_RGB = {1: cv2.COLOR_GRAY2RGB, 3: cv2.COLOR_BGR2RGB, 4: cv2.COLOR_BGRA2RGB}
+
+
 def _from_ndarray(arr: np.ndarray) -> Image.Image:
-    if len(arr.shape) == 2:
-        return Image.fromarray(cv2.cvtColor(arr, cv2.COLOR_GRAY2RGB))
-    return Image.fromarray(cv2.cvtColor(arr, cv2.COLOR_BGR2RGB) if arr.shape[2] == 3 else arr)
+    """Convert an OpenCV-style (grey, BGR or BGRA) array to an RGB image."""
+    channels = 1 if arr.ndim == 2 else arr.shape[2]
+    return Image.fromarray(cv2.cvtColor(arr, _TO_RGB[channels]))
 
 
 def load_rgb(image_input: ImageInput) -> Image.Image:
