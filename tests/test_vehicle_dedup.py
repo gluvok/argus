@@ -24,8 +24,8 @@ def test_box_iou_partial_overlap():
 
 def test_dedup_overlapping_bus_and_truck():
     # Truck with high confidence and bus duplicate with lower confidence
-    truck = (0.76, 100000, "truck", BoundingBox(10, 50, 390, 450))
-    bus = (0.35, 99000, "bus", BoundingBox(8, 52, 388, 448))
+    truck = (0.76, "truck", BoundingBox(10, 50, 390, 450))
+    bus = (0.35, "bus", BoundingBox(8, 52, 388, 448))
 
     deduped = _dedup_vehicles([truck, bus])
     assert len(deduped) == 1

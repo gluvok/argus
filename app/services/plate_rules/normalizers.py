@@ -8,27 +8,28 @@ def sanitize_series(ser: str) -> str:
     return ser.replace("I", "J").replace("O", "D")
 
 
+def _normalize_full(cand: str, st: str, series_len: int) -> list[str]:
+    """Normalize SS DD <series> NNNN, plus variants for a misread leading '0' and prohibited series letters."""
+    end = 4 + series_len
+    d = cm.apply_char_map(cand[2:4], cm.CHAR_TO_DIGIT)
+    s = cm.SERIES_CORRECTIONS.get(cand[4:end], cm.apply_char_map(cand[4:end], cm.DIGIT_TO_CHAR))
+    n = cm.apply_char_map(cand[end : end + 4], cm.CHAR_TO_DIGIT)
+    res = [st + d + s + n]
+    if d.startswith("4"):
+        res.append(st + "0" + d[1:] + s + n)
+    if "I" in s or "O" in s:
+        res.append(st + d + sanitize_series(s) + n)
+    return res
+
+
 def normalize_11_char(cand: str, st: str) -> list[str]:
     """Normalize 11-character plate with 3-letter series: SS DD AAA NNNN."""
-    d, s = cm.apply_char_map(cand[2:4], cm.CHAR_TO_DIGIT), cm.apply_char_map(cand[4:7], cm.DIGIT_TO_CHAR)
-    res = [st + d + s + cm.apply_char_map(cand[7:11], cm.CHAR_TO_DIGIT)]
-    if d.startswith("4"):
-        res.append(st + "0" + d[1:] + s + res[0][len(st + d + s) :])
-    if "I" in s or "O" in s:
-        res.append(st + d + sanitize_series(s) + res[0][len(st + d + s) :])
-    return res
+    return _normalize_full(cand, st, 3)
 
 
 def normalize_10_char(cand: str, st: str) -> list[str]:
     """Normalize standard 10-character plate: SS DD AA NNNN."""
-    d = cm.apply_char_map(cand[2:4], cm.CHAR_TO_DIGIT)
-    s = cm.SERIES_CORRECTIONS.get(cand[4:6], cm.apply_char_map(cand[4:6], cm.DIGIT_TO_CHAR))
-    res = [st + d + s + cm.apply_char_map(cand[6:10], cm.CHAR_TO_DIGIT)]
-    if d.startswith("4"):
-        res.append(st + "0" + d[1:] + s + res[0][len(st + d + s) :])
-    if "I" in s or "O" in s:
-        res.append(st + d + sanitize_series(s) + res[0][len(st + d + s) :])
-    return res
+    return _normalize_full(cand, st, 2)
 
 
 def normalize_9_char(cand: str, st: str) -> list[str]:

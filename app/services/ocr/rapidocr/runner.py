@@ -31,8 +31,7 @@ def run_rapidocr_inference(img_pil: Image.Image, engine_getter: Callable[[], Any
             raw_b = boxes[idx] if (boxes is not None and idx < len(boxes)) else None
             cx, cy, bbox = get_box_geometry(raw_b)
             tokens.append(OCRToken(text=str(t), score=float(s), cx=cx, cy=cy, box=bbox))
-        if any(item.cy is not None for item in tokens):
-            tokens.sort(key=lambda x: x.cy if x.cy is not None else 9999.0)
+        tokens.sort(key=lambda x: x.cy if x.cy is not None else 9999.0)
         return tokens
     except (RuntimeError, ValueError, TypeError, IndexError, AttributeError, OSError) as e:
         logger.error(f"[ocr/rapidocr] OCR execution failed: {e}")

@@ -19,3 +19,11 @@ COMMERCIAL_DECAL_SUBSTRINGS: tuple[str, ...] = (
 )
 
 HSRP_PREFIXES: tuple[str, ...] = ("IND", "1ND", "IN0", "IIND")
+
+
+def strip_hsrp_prefix(text: str) -> str | None:
+    """Return text without its HSRP 'IND' badge prefix, or None when it has none (or nothing plate-length follows)."""
+    for pfx in HSRP_PREFIXES:
+        if text.startswith(pfx) and len(text) >= len(pfx) + 5:
+            return text[len(pfx) :]
+    return None

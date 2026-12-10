@@ -1,6 +1,5 @@
 """Standardized JSON error responses and exception handler registration."""
 
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -21,14 +20,7 @@ def create_error_response(
     details: Any = None,
 ) -> JSONResponse:
     """Construct a standardized JSON error response adhering to APIErrorResponse schema."""
-    payload = APIErrorResponse(
-        success=False,
-        status_code=status_code,
-        message=message,
-        error_type=error_type,
-        details=details,
-        timestamp=datetime.now(UTC),
-    )
+    payload = APIErrorResponse(status_code=status_code, message=message, error_type=error_type, details=details)
     return JSONResponse(status_code=status_code, content=payload.model_dump(mode="json"))
 
 

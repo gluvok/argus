@@ -1,9 +1,8 @@
 """Generate candidate string permutations using positional rules for Indian plates."""
 
-import re
-
+from app.services.plate_rules.char_maps import alnum_upper
 from app.services.plate_rules.corrections import STATE_PREFIX_CORRECTIONS
-from app.services.plate_rules.decals import HSRP_PREFIXES
+from app.services.plate_rules.decals import strip_hsrp_prefix
 from app.services.plate_rules.normalizers import (
     normalize_8_char,
     normalize_9_char,
@@ -29,13 +28,12 @@ def _expand(cand: str, results: list[str]) -> None:
 
 def normalize_candidate_strings(raw_str: str) -> list[str]:
     """Generate normalized plate candidate variants using positional character rules."""
-    cleaned = re.sub(r"[^A-Za-z0-9]", "", raw_str).upper()
-    if not cleaned or len(cleaned) < 5:
+    cleaned = alnum_upper(raw_str)
+    if len(cleaned) < 5:
         return []
     cands = [cleaned]
-    for pfx in HSRP_PREFIXES:
-        if cleaned.startswith(pfx) and len(cleaned) >= len(pfx) + 5:
-            cands.append(cleaned[len(pfx) :])
+    if stripped := strip_hsrp_prefix(cleaned):
+        cands.append(stripped)
     if len(cleaned) in (10, 11) and cleaned[0].isalpha() and cleaned[1:3].isdigit() and cleaned[3].isalpha():
         cands.append(cleaned[1:])
     for pos in (1, 2):

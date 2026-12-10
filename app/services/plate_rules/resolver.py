@@ -1,13 +1,13 @@
 """Unified raw OCR text normalization, decal filtering, and plate validation."""
 
 from app.services.plate_rules.expander import normalize_candidate_strings
-from app.services.plate_rules.filters import is_decal_word, is_phone_number
+from app.services.plate_rules.filters import is_decal_word
 from app.services.plate_rules.parser import parse_plate_info
 
 
 def is_non_decal(candidate: str) -> bool:
     """Return True if candidate text is neither a commercial decal nor a phone number."""
-    return not (is_decal_word(candidate) or is_phone_number(candidate))
+    return not is_decal_word(candidate)
 
 
 def resolve_plate_from_text(raw_text: str | None) -> str | None:

@@ -1,10 +1,10 @@
 """Validate candidate plate strings against Indian regex and resolve State/UT."""
 
-import re
 from typing import Any
 
+from app.services.plate_rules.char_maps import alnum_upper
 from app.services.plate_rules.corrections import STATE_PREFIX_CORRECTIONS
-from app.services.plate_rules.decals import HSRP_PREFIXES
+from app.services.plate_rules.decals import strip_hsrp_prefix
 from app.services.plate_rules.states import INDIAN_PLATE_REGEX, STATE_CODES
 
 
@@ -22,14 +22,10 @@ def parse_plate_info(raw_plate: str | None) -> dict[str, Any] | None:
     """Validate candidate plate string against Indian plate regex and resolve State/UT."""
     if not raw_plate:
         return None
-    cleaned = re.sub(r"[^A-Za-z0-9]", "", str(raw_plate)).upper()
+    cleaned = alnum_upper(str(raw_plate))
     if not cleaned:
         return None
-
-    for pfx in HSRP_PREFIXES:
-        if cleaned.startswith(pfx) and len(cleaned) >= len(pfx) + 5:
-            cleaned = cleaned[len(pfx) :]
-            break
+    cleaned = strip_hsrp_prefix(cleaned) or cleaned
 
     prefix_2 = cleaned[:2]
     if prefix_2 in STATE_PREFIX_CORRECTIONS:

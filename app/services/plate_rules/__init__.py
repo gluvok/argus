@@ -1,5 +1,6 @@
 """Indian vehicle registration number normalization, validation, and domain heuristics."""
 
+from app.services.plate_rules.char_maps import alnum_upper
 from app.services.plate_rules.expander import normalize_candidate_strings
 from app.services.plate_rules.filters import is_decal_word, is_phone_number
 from app.services.plate_rules.normalizers import (
@@ -18,6 +19,7 @@ from app.services.plate_rules.resolver import is_non_decal, resolve_plate_from_t
 __all__ = [
     "_normalize_8_char",
     "_normalize_9_char",
+    "alnum_upper",
     "is_decal_word",
     "is_non_decal",
     "is_phone_number",

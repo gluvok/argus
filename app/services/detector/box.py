@@ -27,20 +27,19 @@ class BoundingBox(tuple[int, int, int, int]):
     def area(self) -> int:
         return max(0, self[2] - self[0]) * max(0, self[3] - self[1])
 
+    def _intersection(self, other: tuple[int, int, int, int]) -> int:
+        iw = min(self[2], other[2]) - max(self[0], other[0])
+        ih = min(self[3], other[3]) - max(self[1], other[1])
+        return iw * ih if iw > 0 and ih > 0 else 0
+
     def contains(self, other: tuple[int, int, int, int], threshold: float = 0.80) -> bool:
-        ix1, iy1 = max(self[0], other[0]), max(self[1], other[1])
-        ix2, iy2 = min(self[2], other[2]), min(self[3], other[3])
-        if ix2 <= ix1 or iy2 <= iy1:
+        if not (inter := self._intersection(other)):
             return False
-        inter = (ix2 - ix1) * (iy2 - iy1)
         other_area = max(1, (other[2] - other[0]) * (other[3] - other[1]))
         return (inter / other_area) >= threshold
 
     def iou(self, other: tuple[int, int, int, int]) -> float:
-        ix1, iy1 = max(self[0], other[0]), max(self[1], other[1])
-        ix2, iy2 = min(self[2], other[2]), min(self[3], other[3])
-        if ix2 <= ix1 or iy2 <= iy1:
+        if not (inter := self._intersection(other)):
             return 0.0
-        inter = (ix2 - ix1) * (iy2 - iy1)
         union = self.area + max(0, other[2] - other[0]) * max(0, other[3] - other[1]) - inter
         return inter / max(1, union)
