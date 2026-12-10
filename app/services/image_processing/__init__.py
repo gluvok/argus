@@ -9,4 +9,3 @@ __all__ = [
     "load_rgb",
     "make_dummy_frame",
 ]
-

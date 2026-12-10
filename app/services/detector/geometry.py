@@ -29,7 +29,6 @@ def clamp_box(box: Any, width: int, height: int) -> BoundingBox | None:
     return BoundingBox(x1, y1, x2, y2)
 
 
-
 def is_contained(inner: tuple[int, int, int, int], outer: tuple[int, int, int, int], threshold: float = 0.80) -> bool:
     """Check if inner box is predominantly contained within outer box."""
     return BoundingBox(*outer).contains(inner, threshold)
@@ -38,8 +37,3 @@ def is_contained(inner: tuple[int, int, int, int], outer: tuple[int, int, int, i
 def box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
     """Compute Intersection-over-Union (IoU) between two bounding boxes."""
     return BoundingBox(*a).iou(b)
-
-
-__all__ = ["BoundingBox", "box_iou", "clamp_box", "is_contained"]
-
-

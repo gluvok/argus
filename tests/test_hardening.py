@@ -1,20 +1,14 @@
-"""
-Tests for runtime contracts, bounds, resource lifecycle, and error isolation.
-"""
+"""Tests for runtime contracts, bounds, resource lifecycle, and error isolation."""
 
-import io
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
 from app.core.bounds import bounded
 from app.core.contracts import ContractViolation, ensure, require
 from app.services.pipeline import validate_plate_results
-from tests.conftest import create_test_jpeg
-
-# ---------------------------------------------------------------------------
-# Runtime contracts (preconditions and postconditions)
-# ---------------------------------------------------------------------------
+from tests.helpers import create_test_jpeg
 
 
 def test_require_and_ensure_raise_on_violation():
@@ -51,11 +45,6 @@ def test_contracts_survive_optimised_mode():
     assert "RAISED" in result.stdout, "contract check did not fire under -O; it has regressed to assert semantics"
 
 
-# ---------------------------------------------------------------------------
-# Fixed loop and sequence bounds
-# ---------------------------------------------------------------------------
-
-
 def test_bounded_truncates_and_preserves_order():
     assert bounded(list(range(100)), 3, "things") == [0, 1, 2]
 
@@ -69,11 +58,6 @@ def test_bounded_passes_short_sequences_through():
 def test_bounded_rejects_a_nonsense_limit():
     with pytest.raises(ContractViolation):
         bounded([1, 2, 3], 0, "things")
-
-
-# ---------------------------------------------------------------------------
-# Model singleton initialization
-# ---------------------------------------------------------------------------
 
 
 def test_yolo_singleton_initializes_once():
@@ -112,8 +96,6 @@ def test_vehicle_detector_warmup():
 
 
 def test_make_dummy_frame():
-    import numpy as np
-
     from app.services.image_processing import make_dummy_frame
 
     frame = make_dummy_frame(64, 128)
@@ -135,9 +117,28 @@ def test_ocr_engines_warmup():
         assert mock_rapid.call_count == 1
 
 
-# ---------------------------------------------------------------------------
-# Parameter validation and boundary clamping
-# ---------------------------------------------------------------------------
+def test_ocr_warmup_failure_from_onnxruntime_is_non_fatal():
+    """onnxruntime's Fail/InvalidProtobuf derive from Exception directly; warm-up must still return False, not raise."""
+    from app.services.ocr import warm_up_ocr
+
+    class OnnxFail(Exception):
+        pass
+
+    with (
+        patch("app.services.ocr.warmup.get_fast_alpr_engine", side_effect=OnnxFail("corrupt model")),
+        patch("app.services.ocr.warmup.get_rapidocr_engine", return_value=MagicMock()),
+    ):
+        assert warm_up_ocr() is False
+
+
+def test_load_rgb_converts_bgra_array_to_rgb():
+    from app.services.image_processing import load_rgb
+
+    bgra = np.zeros((4, 4, 4), dtype=np.uint8)
+    bgra[..., 0] = 255  # blue in OpenCV order
+    img = load_rgb(bgra)
+    assert img.mode == "RGB"
+    assert img.getpixel((0, 0)) == (0, 0, 255)
 
 
 def test_out_of_bounds_box_is_clamped():
@@ -183,16 +184,10 @@ def test_non_list_provider_output_is_handled():
     assert validate_plate_results(None) == []
 
 
-# ---------------------------------------------------------------------------
-# Bounded and promptly released resources
-# ---------------------------------------------------------------------------
-
-
 def test_image_loading_closes_its_source_handle():
     from app.services.image_processing import load_rgb
 
-    buf = io.BytesIO(create_test_jpeg(64, 64))
-    img = load_rgb(buf.getvalue())
+    img = load_rgb(create_test_jpeg(64, 64))
 
     assert img.size == (64, 64)
     assert img.mode == "RGB"
@@ -211,11 +206,6 @@ def test_no_bare_image_open_outside_the_helper():
     for line in ip_source.splitlines():
         if "Image.open(" in line:
             assert "with " in line, f"unmanaged Image.open: {line.strip()}"
-
-
-# ---------------------------------------------------------------------------
-# Dead code, obsolete module, and orphan file prevention
-# ---------------------------------------------------------------------------
 
 
 _FORBIDDEN_SUBPATHS = [

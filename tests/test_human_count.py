@@ -3,13 +3,15 @@
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from app.core.exceptions import ANPRServiceError
 from app.core.logging import logger
-from app.schemas import DetectedVehicle, DetectionResult
+from app.schemas import DetectedVehicle, DetectionResult, PlateResult
 from app.services.detector import VehicleDetector
 from app.services.detector.parser import count_humans
+from app.services.ocr.fast_alpr.runner import run_fast_alpr
 from app.services.pipeline import recognize_plate_image
 
 
@@ -67,9 +69,6 @@ def test_human_count_survives_fast_alpr_failure(mock_detect, _crops, _full, _rap
 
 def test_fast_alpr_engine_errors_become_service_errors():
     """Engine failures of any type (onnxruntime's derive from Exception) surface as ANPRServiceError."""
-    import pytest
-
-    from app.services.ocr.fast_alpr.runner import run_fast_alpr
 
     class EngineError(Exception):
         pass
@@ -79,3 +78,32 @@ def test_fast_alpr_engine_errors_become_service_errors():
         pytest.raises(ANPRServiceError, match="Fast-ALPR engine failed"),
     ):
         run_fast_alpr(np.zeros((32, 32, 3), dtype=np.uint8))
+
+
+def test_fast_alpr_preprocessing_error_is_wrapped():
+    """A frame cv2 can't convert must fail as ANPRServiceError so the orchestrator falls through to RapidOCR."""
+    with pytest.raises(ANPRServiceError, match="Fast-ALPR engine failed"):
+        run_fast_alpr(np.zeros((32, 32, 2), dtype=np.uint8))
+
+
+@patch("app.services.ocr.strategies.FastALPROCREngine.scan_crops")
+@patch("app.services.pipeline.VehicleDetector.detect")
+def test_human_count_present_on_tier1_hit(mock_detect, mock_scan_crops, sample_image_bytes):
+    car = DetectedVehicle(vehicle_type="car", box=(10, 10, 90, 90), crop=Image.new("RGB", (80, 80)))
+    mock_detect.return_value = DetectionResult(vehicles=[car], human_count=2)
+    mock_scan_crops.return_value = [PlateResult(plate="RJ09GA0165", vehicle_box=(10, 10, 90, 90))]
+
+    resp = recognize_plate_image(sample_image_bytes, filename="tier1.jpg")
+    assert resp.results[0].plate == "RJ09GA0165"
+    assert resp.human_count == 2
+
+
+@patch("app.services.ocr.strategies.RapidOCREngine.scan_full_frame", return_value=[])
+@patch("app.services.ocr.strategies.FastALPROCREngine.scan_full_frame", return_value=[])
+@patch("app.services.pipeline.VehicleDetector.detect")
+def test_human_count_present_when_no_plate(mock_detect, _fast, _rapid, sample_image_bytes):
+    mock_detect.return_value = DetectionResult(vehicles=[], human_count=1)
+
+    resp = recognize_plate_image(sample_image_bytes, filename="nobody_plate.jpg")
+    assert resp.results == []
+    assert resp.human_count == 1

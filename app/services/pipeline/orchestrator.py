@@ -61,7 +61,7 @@ def _execute_cascade(prepared_img: Image.Image, filename: str) -> tuple[list[Pla
     return rapid_ocr.scan_full_frame(prepared_img, filename), humans
 
 
-def recognize_plate_image(image_input: str | bytes | Image.Image, filename: str = "image.jpg") -> RecognitionResponse:
+def recognize_plate_image(image_input: str | bytes | Image.Image, filename: str | None = None) -> RecognitionResponse:
     """Process image through the 4-tier cascaded ANPR pipeline."""
     start_time = time.perf_counter()
     fn = filename or (image_input if isinstance(image_input, str) else "image.jpg")

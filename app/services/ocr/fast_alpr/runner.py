@@ -18,14 +18,15 @@ def _calc_conf(ocr_res: Any) -> float:
     if not ocr_res or not ocr_res.confidence:
         return 0.0
     if isinstance(ocr_res.confidence, list):
-        return statistics.mean(ocr_res.confidence) if ocr_res.confidence else 0.0
+        return statistics.mean(ocr_res.confidence)
     return float(ocr_res.confidence)
 
 
-def run_fast_alpr(img_bgr: np.ndarray) -> list[str]:
-    """Run Fast-ALPR on a BGR image/crop, sort by confidence, validate Indian plates."""
+def run_fast_alpr(img_rgb: np.ndarray) -> list[str]:
+    """Run Fast-ALPR on an RGB image/crop, sort by confidence, validate Indian plates."""
     candidates: list[tuple[float, str]] = []
     try:
+        img_bgr = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2BGR)
         alpr = get_fast_alpr_engine()
         for det in alpr.detector.predict(img_bgr) or []:
             crop = compute_padded_crop(img_bgr, det.bounding_box)
@@ -44,14 +45,12 @@ def run_fast_alpr(img_bgr: np.ndarray) -> list[str]:
 
 def run_fast_alpr_pipeline(image_input: ImageInput) -> list[PlateResult]:
     """Run Fast-ALPR directly on full input image (vehicle_box=None)."""
-    pil_img = load_rgb(image_input)
-    img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-    return [PlateResult(plate=p, vehicle_box=None) for p in run_fast_alpr(img_bgr)]
+    img_rgb = np.array(load_rgb(image_input))
+    return [PlateResult(plate=p, vehicle_box=None) for p in run_fast_alpr(img_rgb)]
 
 
 def run_fast_alpr_on_vehicle(vehicle: Any) -> list[PlateResult]:
     """Run Fast-ALPR on a single vehicle crop, returning PlateResult with vehicle_box."""
     if getattr(vehicle, "crop", None) is None:
         return []
-    crop_bgr = cv2.cvtColor(np.array(vehicle.crop), cv2.COLOR_RGB2BGR)
-    return [PlateResult(plate=p, vehicle_box=vehicle.box) for p in run_fast_alpr(crop_bgr)]
+    return [PlateResult(plate=p, vehicle_box=vehicle.box) for p in run_fast_alpr(np.array(vehicle.crop))]

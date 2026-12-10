@@ -4,6 +4,7 @@ import threading
 from typing import Any
 
 import numpy as np
+from fast_alpr import ALPR
 from fast_alpr.base import BaseDetector
 
 from app.core.logging import logger
@@ -37,8 +38,6 @@ def get_fast_alpr_engine() -> Any:
     if _alpr_instance is None:
         with _lock:
             if _alpr_instance is None:
-                from fast_alpr import ALPR
-
                 logger.info("Initializing Fast-ALPR ONNX models...")
                 providers = _resolve_onnx_providers()
                 detector = _FastAlprDetector(
@@ -52,4 +51,3 @@ def get_fast_alpr_engine() -> Any:
                     ocr_providers=providers,
                 )
     return _alpr_instance
-

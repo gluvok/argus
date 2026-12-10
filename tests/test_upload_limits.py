@@ -7,7 +7,7 @@ import pytest
 from app.core.exceptions import InvalidImageError
 from app.services.image_processing import decode_image
 from app.services.pipeline import recognize_plate_image
-from tests.conftest import create_test_jpeg as _jpeg
+from tests.helpers import create_test_jpeg as _jpeg
 
 # --------------------------------------------------------------------------
 # Upload validation

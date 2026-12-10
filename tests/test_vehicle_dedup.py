@@ -23,9 +23,8 @@ def test_box_iou_partial_overlap():
 
 
 def test_dedup_overlapping_bus_and_truck():
-    # Truck with high confidence and bus duplicate with lower confidence
-    truck = (0.76, 100000, "truck", BoundingBox(10, 50, 390, 450))
-    bus = (0.35, 99000, "bus", BoundingBox(8, 52, 388, 448))
+    truck = (0.76, "truck", BoundingBox(10, 50, 390, 450))
+    bus = (0.35, "bus", BoundingBox(8, 52, 388, 448))
 
     deduped = _dedup_vehicles([truck, bus])
     assert len(deduped) == 1
@@ -41,23 +40,18 @@ def test_detect_image_4_trucks_without_bus():
     assert len(result.vehicles) == 2
     types = [v.vehicle_type for v in result.vehicles]
     assert types == ["truck", "truck"]
-    assert "bus" not in types
 
 
-def test_bounding_box_oop_methods():
-    from app.services.detector.box import BoundingBox
-
+def test_bounding_box_area_contains_iou():
     box = BoundingBox(10, 20, 110, 120)
     assert box.x1 == 10 and box.y1 == 20
     assert box.x2 == 110 and box.y2 == 120
     assert box.area == 10000
 
-    # Test contains method
     inner = BoundingBox(20, 30, 80, 90)
     assert box.contains(inner, 0.80) is True
     assert inner.contains(box, 0.80) is False
 
-    # Test iou method
     identical = BoundingBox(10, 20, 110, 120)
     assert box.iou(identical) == 1.0
     disjoint = BoundingBox(200, 200, 300, 300)

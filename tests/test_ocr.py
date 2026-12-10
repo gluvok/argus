@@ -1,21 +1,26 @@
 """Dedicated coverage for PlateRecognizer OCR-token parsing and plate extraction logic."""
 
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+from app.schemas import PlateCandidate
 from app.services.image_processing import load_rgb
-from app.services.ocr import PlateRecognizer
-
-
-def _mock_engine(txts, scores, boxes):
-    engine = MagicMock()
-    engine.return_value = SimpleNamespace(txts=txts, scores=scores, boxes=boxes)
-    return engine
+from app.services.ocr import OCRToken, PlateRecognizer
+from app.services.ocr.rapidocr import run_rapidocr_inference
+from app.services.ocr.spatial import (
+    build_spatial_pairs,
+    collect_candidates,
+    compute_token_bounds,
+    get_box_centroid,
+    get_box_geometry,
+    is_same_horizontal_line,
+    suppress_overlapping_candidates,
+)
+from tests.helpers import rapidocr_engine
 
 
 @patch("app.services.ocr.recognizer.get_rapidocr_engine")
 def test_single_token_exact_plate_match(mock_get_engine, sample_image_bytes):
-    mock_get_engine.return_value = _mock_engine(
+    mock_get_engine.return_value = rapidocr_engine(
         txts=["RJ09GA0165"],
         scores=[0.95],
         boxes=[[0, 0, 100, 30]],
@@ -31,7 +36,7 @@ def test_single_token_exact_plate_match(mock_get_engine, sample_image_bytes):
 def test_two_line_spatial_pairing(mock_get_engine, sample_image_bytes):
     # Plate split across two OCR lines, e.g. state+district on one line,
     # series+serial directly below it.
-    mock_get_engine.return_value = _mock_engine(
+    mock_get_engine.return_value = rapidocr_engine(
         txts=["RJ09", "GA0165"],
         scores=[0.90, 0.92],
         boxes=[[0, 0, 40, 20], [0, 22, 60, 42]],
@@ -44,7 +49,7 @@ def test_two_line_spatial_pairing(mock_get_engine, sample_image_bytes):
 
 @patch("app.services.ocr.recognizer.get_rapidocr_engine")
 def test_decal_words_filtered_no_false_match(mock_get_engine, sample_image_bytes):
-    mock_get_engine.return_value = _mock_engine(
+    mock_get_engine.return_value = rapidocr_engine(
         txts=["ASHOK LEYLAND", "TRANSPORT"],
         scores=[0.90, 0.90],
         boxes=[[0, 0, 100, 20], [0, 22, 100, 42]],
@@ -57,7 +62,7 @@ def test_decal_words_filtered_no_false_match(mock_get_engine, sample_image_bytes
 
 @patch("app.services.ocr.recognizer.get_rapidocr_engine")
 def test_no_ocr_tokens_returns_empty(mock_get_engine, sample_image_bytes):
-    mock_get_engine.return_value = _mock_engine(txts=[], scores=[], boxes=[])
+    mock_get_engine.return_value = rapidocr_engine(txts=[], scores=[], boxes=[])
     recognizer = PlateRecognizer()
     result = recognizer._extract_plates_from_image_array(load_rgb(sample_image_bytes))
 
@@ -66,7 +71,7 @@ def test_no_ocr_tokens_returns_empty(mock_get_engine, sample_image_bytes):
 
 @patch("app.services.ocr.recognizer.get_rapidocr_engine")
 def test_low_confidence_token_discarded(mock_get_engine, sample_image_bytes):
-    mock_get_engine.return_value = _mock_engine(
+    mock_get_engine.return_value = rapidocr_engine(
         txts=["RJ09GA0165"],
         scores=[0.05],  # below the 0.20 score floor
         boxes=[[0, 0, 100, 30]],
@@ -78,8 +83,6 @@ def test_low_confidence_token_discarded(mock_get_engine, sample_image_bytes):
 
 
 def test_get_box_centroid_and_geometry():
-    from app.services.ocr.spatial import get_box_centroid
-
     # 4-point polygon
     poly = [[10.0, 20.0], [50.0, 20.0], [50.0, 40.0], [10.0, 40.0]]
     cx, cy = get_box_centroid(poly)
@@ -99,15 +102,11 @@ def test_get_box_centroid_and_geometry():
 
 def test_recognizer_parse_plate_info_delegation():
     recognizer = PlateRecognizer()
-    res = recognizer.parse_plate_info("MH12AB1234")
-    assert res is not None
-    assert res["plate"] == "MH12AB1234"
+    assert recognizer.parse_plate_info("MH12AB1234") == {"plate": "MH12AB1234", "state": "Maharashtra"}
 
 
 @patch("app.services.ocr.rapidocr.runner.get_rapidocr_engine")
 def test_ocr_inference_engine_exception(mock_get_engine, sample_image_bytes):
-    from app.services.ocr.rapidocr import run_rapidocr_inference
-
     mock_get_engine.side_effect = RuntimeError("Engine init crashed")
     tokens = run_rapidocr_inference(load_rgb(sample_image_bytes))
     assert tokens == []
@@ -137,22 +136,13 @@ def test_recognize_two_pass_enhancement_error_handled(mock_extract, mock_enhance
 
 
 def test_ocr_geometry_and_clustering_edge_cases():
-    from app.services.ocr import OCRToken
-    from app.services.ocr.spatial import (
-        build_spatial_pairs,
-        collect_candidates,
-        compute_token_bounds,
-        get_box_geometry,
-        is_same_horizontal_line,
-    )
-
-    # 1. Invalid nested box geometry -> raises TypeError/ValueError internally and caught
+    # Invalid nested box geometry -> raises TypeError/ValueError internally and caught
     cx, cy, box = get_box_geometry(
         [["not_a_number", "bad"], [0, 0], [1, 1], [2, 2]]
     )
     assert cx is None and cy is None and box is None
 
-    # 2. is_same_horizontal_line when box is None but cy is available
+    # is_same_horizontal_line when box is None but cy is available
     t1 = OCRToken(text="MH", score=0.9, cx=10.0, cy=20.0, box=None)
     t2 = OCRToken(text="12", score=0.9, cx=40.0, cy=22.0, box=None)
     assert is_same_horizontal_line(t1, t2) is True
@@ -163,35 +153,30 @@ def test_ocr_geometry_and_clustering_edge_cases():
     t4 = OCRToken(text="00", score=0.9, cx=40.0, cy=None, box=None)
     assert is_same_horizontal_line(t1, t4) is False
 
-    # 3. build_spatial_pairs when cx/cy are None
+    # build_spatial_pairs when cx/cy are None
     tok_a = OCRToken(text="MH12", score=0.9, cx=None, cy=None, box=None)
     tok_b = OCRToken(text="AB1234", score=0.9, cx=None, cy=None, box=None)
     pairs = build_spatial_pairs([tok_a, tok_b])
     assert len(pairs) == 2
 
-    # 4. compute_token_bounds with no valid boxes
+    # compute_token_bounds with no valid boxes
     assert compute_token_bounds([tok_a, tok_b]) is None
 
-    # 5. collect_candidates when the parser rejects every candidate
+    # collect_candidates when the parser rejects every candidate
     tok_valid = OCRToken(text="MH12AB1234", score=0.95, cx=10.0, cy=10.0, box=(0, 0, 10, 10))
     assert collect_candidates([tok_valid], [], [], "MH12AB1234", lambda _: None) == []
 
 
-@patch("app.services.ocr.spatial.enhancer.enhance_contrast")
 @patch("app.services.ocr.PlateRecognizer._extract_plates_from_image_array")
-def test_recognize_two_pass_enhancement_both_na(mock_extract, mock_enhance, sample_image_bytes):
-    mock_extract.side_effect = [
-        [],
-        [],
-    ]
-    recognizer = PlateRecognizer()
-    result = recognizer.recognize(sample_image_bytes)
-    assert result == []
+def test_recognize_returns_empty_when_both_passes_miss(mock_extract, sample_image_bytes):
+    mock_extract.side_effect = [[], []]
+    assert PlateRecognizer().recognize(sample_image_bytes) == []
+    assert mock_extract.call_count == 2
 
 
 @patch("app.services.ocr.recognizer.get_rapidocr_engine")
 def test_extract_multiple_distinct_plates(mock_get_engine, sample_image_bytes):
-    mock_get_engine.return_value = _mock_engine(
+    mock_get_engine.return_value = rapidocr_engine(
         txts=["RJ09GA0165", "DL01AB1234"],
         scores=[0.95, 0.92],
         boxes=[[0, 0, 100, 30], [200, 200, 300, 230]],
@@ -206,9 +191,6 @@ def test_extract_multiple_distinct_plates(mock_get_engine, sample_image_bytes):
 
 
 def test_suppress_overlapping_candidates():
-    from app.schemas import PlateCandidate
-    from app.services.ocr.spatial import suppress_overlapping_candidates
-
     cand1 = PlateCandidate(
         y_pos=10.0,
         rank=0,
@@ -241,5 +223,3 @@ def test_suppress_overlapping_candidates():
     selected = suppress_overlapping_candidates([cand1, cand2, cand3, cand4])
     assert len(selected) == 2
     assert [c.info["plate"] for c in selected] == ["RJ09GA0165", "DL01AB1234"]
-
-

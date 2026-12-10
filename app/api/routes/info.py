@@ -14,7 +14,7 @@ async def root() -> dict[str, str]:
         "name": constants.PROJECT_NAME,
         "version": constants.VERSION,
         "status": "running",
-        "docs": "/docs",
+        "docs": constants.DOCS_URL,
     }
 
 

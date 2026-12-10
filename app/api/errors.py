@@ -1,9 +1,9 @@
 """Standardized JSON error responses and exception handler registration."""
 
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -20,14 +20,7 @@ def create_error_response(
     details: Any = None,
 ) -> JSONResponse:
     """Construct a standardized JSON error response adhering to APIErrorResponse schema."""
-    payload = APIErrorResponse(
-        success=False,
-        status_code=status_code,
-        message=message,
-        error_type=error_type,
-        details=details,
-        timestamp=datetime.now(UTC),
-    )
+    payload = APIErrorResponse(status_code=status_code, message=message, error_type=error_type, details=details)
     return JSONResponse(status_code=status_code, content=payload.model_dump(mode="json"))
 
 
@@ -43,7 +36,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def handle_val_error(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return create_error_response(422, "Request validation error.", "RequestValidationError", exc.errors())
+        return create_error_response(422, "Request validation error.", "RequestValidationError", jsonable_encoder(exc.errors()))
 
     @app.exception_handler(Exception)
     async def handle_generic_error(req: Request, exc: Exception) -> JSONResponse:

@@ -7,6 +7,8 @@ EXCLUDES: list[str] = [
     "--exclude=tests", "--exclude=docs", "--exclude=debug_crops", "--exclude=debug_output",
     "--exclude=.cache", "--exclude=.coverage", "--exclude=.pytest_cache",
     "--exclude=.ruff_cache", "--exclude=compiled_dist", "--exclude=dist",
+    # Keep the last good build: rsync --delete would otherwise remove it before the compile.
+    "--exclude=/app*.so", "--exclude=/run.sh",
 ]
 
 
@@ -27,9 +29,9 @@ def build_compile_cmd(target: str = TARGET, port: int = PORT) -> str:
         f"--remove-output --lto=yes --python-flag=no_docstrings --output-dir={target}/dist app && "
         f"mv -f {target}/dist/app*so {target}/ && "
         f"printf '#!/usr/bin/env bash\\nset -e\\ncd {target}\\nexec {target}/.venv/bin/fastapi run --host 127.0.0.1 --port {port}\\n' > {target}/run.sh && "
-        f"chmod +x {target}/run.sh; "
-        f"rm -rf {target}/app {target}/dist {target}/tests {target}/docs {target}/debug_crops {target}/scripts; "
-        f"find {target} -maxdepth 1 -name '*.py' -delete; "
+        f"chmod +x {target}/run.sh && "
+        f"rm -rf {target}/app {target}/dist {target}/tests {target}/docs {target}/debug_crops {target}/scripts && "
+        f"find {target} -maxdepth 1 -name '*.py' -delete && "
         f"echo '[Deploy] Source purged! Only app.*.so and run.sh remain at {target}.'"
     )
 
