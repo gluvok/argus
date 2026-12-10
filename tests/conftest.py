@@ -4,6 +4,8 @@ import os
 import pytest
 from PIL import Image
 
+from tests.helpers import create_test_jpeg
+
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 os.environ["ENABLE_MULTI_VEHICLE_OCR"] = "false"
@@ -14,14 +16,6 @@ try:
     torch.set_num_threads(1)
 except ImportError:
     pass
-
-
-def create_test_jpeg(width: int, height: int, color: tuple[int, int, int] = (100, 100, 100)) -> bytes:
-    """Generates valid JPEG image bytes of specified dimensions for testing."""
-    img = Image.new("RGB", (width, height), color=color)
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG")
-    return buf.getvalue()
 
 
 @pytest.fixture
@@ -36,6 +30,14 @@ def sample_png_bytes():
     img = Image.new("RGB", (100, 100), color=(0, 255, 0))
     buf = io.BytesIO()
     img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture
+def sample_gif_bytes():
+    """A valid GIF: decodable, but not an accepted upload format."""
+    buf = io.BytesIO()
+    Image.new("RGB", (20, 20)).save(buf, format="GIF")
     return buf.getvalue()
 
 

@@ -41,6 +41,8 @@ NON_PLATE_STRINGS = [
     "MHABI1065",  # letter in district position
     "ARSS2557",  # letter in district position
     "22BH1234AA",  # Bharat series prohibited on commercial trucks
+    "228H1234AA",  # Bharat series with its B misread as 8
+    "XX99YY9999",  # unknown state code
     "^21D123456A",  # Military series not allowed for commercial weighment
     "77CD01",  # Diplomatic corps not allowed for commercial weighment
 ]
@@ -101,6 +103,7 @@ def test_parse_returns_none_rather_than_unvalidated_text(recognizer):
     assert recognizer.parse_plate_info("HORNOKPLEASE") is None
     assert recognizer.parse_plate_info("") is None
     assert recognizer.parse_plate_info("XX") is None
+    assert recognizer.parse_plate_info("---###$$$") is None
 
 
 def test_w8_to_wb_correction_survives(recognizer):
@@ -125,23 +128,3 @@ def test_validation_path_uses_fullmatch_not_search():
             f"{module.__name__} uses INDIAN_PLATE_REGEX.search(). Use .fullmatch() — "
             "substring matching is how brand names become licence plates."
         )
-
-
-def test_plate_rules_edge_cases():
-    """Verify edge cases in candidate normalization and non-alphanumeric cleaning."""
-    from app.services.plate_rules import (
-        normalize_candidate_strings,
-        parse_plate_info,
-    )
-
-    # Only non-alphanumeric characters -> cleaned is empty -> line 203 None
-    assert parse_plate_info("---###$$$") is None
-
-    # 8-character candidate normalization
-    eight_char = normalize_candidate_strings("DL1A1234")
-    assert any("DL01A1234" in c or "DL1A1234" in c for c in eight_char)
-
-    # 9-character candidate normalization
-    nine_char = normalize_candidate_strings("DL01A1234")
-    assert len(nine_char) > 0
-

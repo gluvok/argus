@@ -5,6 +5,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 from PIL import Image
 
+from app.core.config import settings
+from app.core.logging import logger
 from app.schemas import DetectedVehicle, DetectionResult, PlateResult
 from app.services.ocr.fast_alpr import compute_padded_crop
 from app.services.pipeline.orchestrator import recognize_plate_image
@@ -40,9 +42,6 @@ def test_cascade_tier1_crop_fast_alpr_early_exit(
     assert resp.results[0].plate == "RJ09GA0165"
     assert resp.results[0].vehicle_box == (10, 10, 50, 50)
     assert resp.results[0].execution_time_ms > 0
-
-
-from app.core.config import settings
 
 
 @patch("app.services.ocr.fast_alpr.runner.run_fast_alpr")
@@ -209,8 +208,6 @@ def test_plate_resolver_filters_decals_and_phones():
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_cascade_stage_logging(mock_yolo, mock_fast_crop, mock_fast_ff, sample_image_bytes):
     """Verify that stage and tier logging are emitted with [pipeline] prefix."""
-    from app.core.logging import logger
-
     mock_yolo.return_value = DetectionResult(
         vehicles=[DetectedVehicle(vehicle_type="car", box=(10, 10, 50, 50), crop=Image.new("RGB", (40, 40)))]
     )

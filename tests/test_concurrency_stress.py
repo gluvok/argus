@@ -1,26 +1,18 @@
 import concurrent.futures
-import io
 
-from PIL import Image
-
+from app.schemas import RecognitionResponse
 from app.services.pipeline.orchestrator import recognize_plate_image
+from tests.helpers import create_test_jpeg
 
 
 def test_concurrent_inference_thread_safety():
-    img = Image.new("RGB", (640, 480), color=(200, 200, 200))
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG")
-    jpeg_bytes = buf.getvalue()
-
-    def run_inference(_: int):
-        return recognize_plate_image(jpeg_bytes)
+    jpeg_bytes = create_test_jpeg(640, 480, (200, 200, 200))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
-        futures = [executor.submit(run_inference, i) for i in range(10)]
-        results = [f.result() for f in concurrent.futures.as_completed(futures)]
+        results = list(executor.map(recognize_plate_image, [jpeg_bytes] * 10))
 
     assert len(results) == 10
     for res in results:
-        assert hasattr(res, "results")
-        assert isinstance(res.results, list)
-        assert hasattr(res, "execution_time_ms")
+        assert isinstance(res, RecognitionResponse)
+        assert res.results == []
+        assert res.execution_time_ms >= 0

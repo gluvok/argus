@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from app.schemas import RecognitionResponse
 
 
@@ -47,7 +49,7 @@ def test_recognize_sample_image(client, sample_image_bytes):
 def test_recognize_real_image_if_present(client):
     image_path = os.path.join("tests", "images", "1.jpg")
     if not os.path.exists(image_path):
-        return
+        pytest.skip(f"{image_path} not present")
 
     with open(image_path, "rb") as f:
         img_bytes = f.read()
@@ -87,19 +89,10 @@ def test_recognize_rejects_spoofed_mime_type(client):
     assert data["success"] is False
 
 
-def test_recognize_rejects_unsupported_image_format(client):
-    import io
-
-    from PIL import Image
-
-    img = Image.new("RGB", (50, 50), color=(255, 255, 0))
-    buf = io.BytesIO()
-    img.save(buf, format="GIF")
-    gif_bytes = buf.getvalue()
-
+def test_recognize_rejects_unsupported_image_format(client, sample_gif_bytes):
     response = client.post(
         "/recognize",
-        files={"file": ("animated.gif", gif_bytes, "image/gif")},
+        files={"file": ("animated.gif", sample_gif_bytes, "image/gif")},
     )
     assert response.status_code == 400
     data = response.json()
