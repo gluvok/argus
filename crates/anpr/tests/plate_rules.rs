@@ -406,7 +406,7 @@ const CORPUS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/golden/plate_rules_corpus.json"
 );
-const CORPUS_ROWS: usize = 6799;
+const CORPUS_ROWS: usize = 6802;
 
 fn want_info(v: &Value) -> Option<PlateInfo> {
     if v.is_null() {
