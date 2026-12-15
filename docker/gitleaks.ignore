@@ -4,7 +4,9 @@
 # Commit 543b40e (2026-08, before this branch) committed three API key values
 # in .env.example (PLATE_RECOGNIZER_TOKEN, LLAMA_API_KEY, NEMOTRON_API_KEY).
 # The file no longer holds them, but they remain in public history: they must
-# be treated as exposed and rotated. Ignored here so the scan gates new commits.
+# be treated as exposed. The repo owner confirmed on 2026-12-15 that all three
+# keys were already rotated, so the old values are dead. Ignored here so the
+# scan gates new commits.
 543b40eba32bff643b297f196e23a09ea3d9fd4e:.env.example:generic-api-key:1
 543b40eba32bff643b297f196e23a09ea3d9fd4e:.env.example:generic-api-key:2
 543b40eba32bff643b297f196e23a09ea3d9fd4e:.env.example:generic-api-key:3
