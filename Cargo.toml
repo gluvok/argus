@@ -1,0 +1,86 @@
+[workspace]
+resolver = "3"
+members = ["crates/anpr", "crates/hermes", "crates/argus"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Every dependency of every crate is declared here (Task 0.2) so later tasks
+# never edit a Cargo.toml. Crates reference them with `workspace = true`.
+[workspace.dependencies]
+anpr = { path = "crates/anpr" }
+hermes = { path = "crates/hermes" }
+
+# ONNX inference. Release candidate pinned exactly: the rc API changes between
+# rcs. Default features are off, so ort-sys never downloads anything at build
+# time; it statically links the libonnxruntime that docker/Dockerfile fetches,
+# verifies by sha256 and points to with ORT_LIB_LOCATION.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "api-31"] }
+ndarray = "0.17"
+# Decode/encode: only the formats the service accepts.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
+# Contours + polygon fill for DBNet post-processing.
+imageproc = { version = "0.27", default-features = false }
+# HTTP servers for the four listeners.
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "process", "io-util", "fs"] }
+tower-http = { version = "0.6", features = ["cors", "set-header", "limit", "sensitive-headers"] }
+# CancellationToken for session cancel and shutdown.
+tokio-util = { version = "0.7", features = ["rt"] }
+# Camera + Janus clients (rustls with aws-lc: cmake/clang in the build image).
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "multipart", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+# UART; no libudev.
+serialport = { version = "4.10", default-features = false }
+gpiocdev = "0.8"
+uuid = { version = "1.29", features = ["v4", "v7"] }
+regex = "1.13"
+time = { version = "0.3", features = ["formatting", "macros"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "2"
+# Constant-time admin-secret compare.
+subtle = "2.6"
+# URL-decode X-Admin-Secret.
+percent-encoding = "2.3"
+# Poison-free locks (std::sync::Mutex is a disallowed type, see clippy.toml).
+parking_lot = "0.13"
+url = "2.5"
+# Redacting wrapper for secrets.
+secrecy = "0.10"
+# Runtime model hashing against models/manifest.toml.
+sha2 = "0.11"
+# Runtime manifest parsing.
+toml = "1.2"
+
+# Dev-only.
+proptest = "1.12"
+tempfile = "3.27"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+too_many_lines = "deny"
+
+# Dependencies are declared up front for tasks that have not landed yet, so
+# cargo's unused-dependency lint would fire on every build until then.
+# Re-enable (delete this table) once Phase C is merged.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+# Explicit unwind everywhere: engine panics must be catchable (spawn_blocking
+# JoinError) so one bad request cannot take the process down. There is no
+# [profile.test] stanza on purpose: cargo always builds tests with unwind and
+# warns "`panic` setting is ignored for `test` profile" if one is set; test
+# inherits dev, which is explicit here.
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"
