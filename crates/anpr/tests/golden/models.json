@@ -1,0 +1,260 @@
+{
+  "_meta": {
+    "app_tree_sha": "f09835392581bf626cbedf53211498e388fbd0a3",
+    "floats": "rounded to 6 dp",
+    "machine": "aarch64",
+    "python": "3.14.11",
+    "recorder": "tools/oracle/record_argus.py",
+    "recorder_git_sha": "25cb68f34a7a50dffd12e59bfc40691edb659d19",
+    "versions": {
+      "fast-alpr": "0.4.0",
+      "fast-plate-ocr": "1.1.0",
+      "fastapi": "0.165.0",
+      "numpy": "2.5.5",
+      "onnxruntime": "1.32.0",
+      "open-image-models": "0.6.0",
+      "opencv-python-headless": "5.1.0.95",
+      "openvino": "2026.4.1",
+      "pillow": "13.0.0",
+      "rapidocr": "3.10.0",
+      "ultralytics": "8.4.216"
+    }
+  },
+  "fast_alpr": {
+    "detector": {
+      "batch_size": 1,
+      "class_labels": {"0": "License Plate"},
+      "conf_thresh": 0.25,
+      "img_size": [608, 608],
+      "input_name": "images",
+      "model": "yolo-v9-s-608-license-plate-end2end",
+      "output_name": "output0",
+      "providers": ["AzureExecutionProvider", "CPUExecutionProvider"]
+    },
+    "ocr": {
+      "model": "cct-xs-v2-global-model",
+      "plate_config": {
+        "alphabet": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
+        "image_color_mode": "rgb",
+        "img_height": 64,
+        "img_width": 128,
+        "interpolation": "linear",
+        "keep_aspect_ratio": false,
+        "max_plate_slots": 10,
+        "pad_char": "_",
+        "padding_color": [114, 114, 114],
+        "plate_regions": [
+          "Albania", "Andorra", "Argentina", "Armenia", "Australia", "Austria", "Azerbaijan",
+          "Bahrain", "Belarus", "Belgium", "Bosnia and Herzegovina", "Brazil", "Bulgaria",
+          "Cambodia", "Canada", "Croatia", "Cyprus", "Czech Republic", "Denmark", "Estonia",
+          "Finland", "France", "Georgia", "Germany", "Gibraltar", "Greece", "Guernsey", "Hungary",
+          "Iceland", "Indonesia", "Ireland", "Israel", "Italy", "Latvia", "Liechtenstein",
+          "Lithuania", "Luxembourg", "Malaysia", "Malta", "Mexico", "Moldova", "Monaco",
+          "Montenegro", "Netherlands", "New Zealand", "North Macedonia", "Norway", "Poland",
+          "Portugal", "Qatar", "Romania", "San Marino", "Serbia", "Singapore", "Slovakia",
+          "Slovenia", "Spain", "Sweden", "Switzerland", "Thailand", "Turkey", "United States",
+          "Ukraine", "United Kingdom", "Vietnam", "Unknown"
+        ]
+      }
+    },
+    "padding": {"min_px": 10, "min_py": 5, "pad_x_pct": 0.15, "pad_y_pct": 0.1}
+  },
+  "files": [
+    {
+      "file": "yolo-v9-s-608-license-plates-end2end.onnx",
+      "name": "fast_alpr_plate_detector",
+      "onnx": {
+        "inputs": [{"name": "images", "shape": [1, 3, 608, 608], "type": "tensor(float)"}],
+        "outputs": [{"name": "output0", "shape": ["batch", 7], "type": "tensor(float)"}]
+      },
+      "published_sha256": null,
+      "published_source": "none",
+      "sha256": "2b878b38d9aa07b6ddc3ea75c4ffcb39869bc5c218e0a14002f60ab2f7b0be9a",
+      "size": 28612350,
+      "tofu": true,
+      "url": "https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-s-608-license-plates-end2end.onnx"
+    },
+    {
+      "file": "cct_xs_v2_global.onnx",
+      "name": "fast_alpr_plate_ocr",
+      "onnx": {
+        "inputs": [{"name": "input", "shape": ["unk__801", 64, 128, 3], "type": "tensor(uint8)"}],
+        "outputs": [
+          {"name": "plate", "shape": ["unk__802", 10, 37], "type": "tensor(float)"},
+          {"name": "region", "shape": ["unk__803", 66], "type": "tensor(float)"}
+        ]
+      },
+      "published_sha256": "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44",
+      "published_source": "GitHub release digest",
+      "sha256": "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44",
+      "size": 3344292,
+      "tofu": false,
+      "url": "https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/cct_xs_v2_global.onnx"
+    },
+    {
+      "file": "cct_xs_v2_global_plate_config.yaml",
+      "name": "fast_alpr_plate_ocr_config",
+      "onnx": null,
+      "published_sha256": "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6",
+      "published_source": "GitHub release digest",
+      "sha256": "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6",
+      "size": 1725,
+      "tofu": false,
+      "url": "https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/cct_xs_v2_global_plate_config.yaml"
+    },
+    {
+      "file": "PP-OCRv6_det_small.onnx",
+      "name": "rapidocr_det",
+      "onnx": {
+        "inputs": [
+          {
+            "name": "x",
+            "shape": ["DynamicDimension.0", 3, "DynamicDimension.1", "DynamicDimension.2"],
+            "type": "tensor(float)"
+          }
+        ],
+        "outputs": [
+          {
+            "name": "fetch_name_0",
+            "shape": ["ConvTranspose_459_o0__d0", 1, "ConvTranspose_459_o0__d2", "ConvTranspose_459_o0__d3"],
+            "type": "tensor(float)"
+          }
+        ]
+      },
+      "published_sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+      "published_source": "rapidocr default_models.yaml",
+      "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+      "size": 9929594,
+      "tofu": false,
+      "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx"
+    },
+    {
+      "file": "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+      "name": "rapidocr_cls",
+      "onnx": {
+        "inputs": [{"name": "x", "shape": [null, 3, "?", "?"], "type": "tensor(float)"}],
+        "outputs": [{"name": "save_infer_model/scale_0.tmp_1", "shape": [null, 2], "type": "tensor(float)"}]
+      },
+      "published_sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+      "published_source": "rapidocr default_models.yaml",
+      "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+      "size": 585532,
+      "tofu": false,
+      "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx"
+    },
+    {
+      "file": "PP-OCRv6_rec_small.onnx",
+      "name": "rapidocr_rec",
+      "onnx": {
+        "inputs": [
+          {"name": "x", "shape": ["DynamicDimension.0", 3, 48, "DynamicDimension.1"], "type": "tensor(float)"}
+        ],
+        "outputs": [
+          {
+            "name": "fetch_name_0",
+            "shape": ["DynamicDimension.0", "Reshape_470_o0__d2", 18710],
+            "type": "tensor(float)"
+          }
+        ]
+      },
+      "published_sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+      "published_source": "rapidocr default_models.yaml",
+      "sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+      "size": 21234383,
+      "tofu": false,
+      "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx"
+    }
+  ],
+  "rapidocr": {
+    "config": {
+      "Cls": {
+        "cls_batch_num": 6,
+        "cls_image_shape": [3, 48, 192],
+        "cls_thresh": 0.9,
+        "engine_type": "OPENVINO",
+        "label_list": ["0", "180"],
+        "lang_type": "CH",
+        "model_dir": null,
+        "model_path": null,
+        "model_type": "MOBILE",
+        "ocr_version": "PPOCRV4",
+        "task_type": "CLS"
+      },
+      "Det": {
+        "box_thresh": 0.5,
+        "engine_type": "OPENVINO",
+        "lang_type": "CH",
+        "limit_side_len": 736,
+        "limit_type": "min",
+        "max_candidates": 1000,
+        "mean": [0.5, 0.5, 0.5],
+        "model_dir": null,
+        "model_path": null,
+        "model_type": "SMALL",
+        "ocr_version": "PPOCRV6",
+        "score_mode": "fast",
+        "std": [0.5, 0.5, 0.5],
+        "task_type": "DET",
+        "thresh": 0.3,
+        "unclip_ratio": 1.6,
+        "use_dilation": true
+      },
+      "Global": {
+        "log_level": "info",
+        "max_side_len": 2000,
+        "min_height": 30,
+        "min_side_len": 30,
+        "return_single_char_box": false,
+        "return_word_box": false,
+        "text_score": 0.5,
+        "use_cls": true,
+        "use_det": true,
+        "use_preprocess_img": true,
+        "use_rec": true,
+        "use_vertical_padding": true,
+        "width_height_ratio": 8
+      },
+      "Rec": {
+        "engine_type": "OPENVINO",
+        "lang_type": "CH",
+        "model_dir": null,
+        "model_path": null,
+        "model_type": "SMALL",
+        "ocr_version": "PPOCRV6",
+        "rec_batch_num": 6,
+        "rec_img_shape": [3, 48, 320],
+        "rec_keys_path": null,
+        "task_type": "REC"
+      },
+      "openvino": {
+        "enable_cpu_pinning": null,
+        "enable_hyper_threading": null,
+        "inference_num_threads": 4,
+        "num_streams": -1,
+        "performance_hint": null,
+        "performance_num_requests": -1,
+        "scheduling_core_type": null
+      },
+      "use_cls": true
+    },
+    "engine": "openvino",
+    "model_files": ["PP-OCRv6_det_small.onnx", "ch_ppocr_mobile_v2.0_cls_mobile.onnx", "PP-OCRv6_rec_small.onnx"],
+    "rec_character_count": 18710,
+    "rec_character_sha256": "f179d406aa6862abef950c1881ecc70b67a09728578ae0f8a37cdab1bf0b4634",
+    "rec_characters_file": "rapidocr_rec_chars.json"
+  },
+  "yolo26n": {
+    "agnostic_nms": true,
+    "conf_floor": 0.3,
+    "imgsz": 640,
+    "onnx": {
+      "inputs": [{"name": "images", "shape": [1, 3, 640, 640], "type": "tensor(float)"}],
+      "outputs": [{"name": "output0", "shape": [1, 84, 8400], "type": "tensor(float)"}]
+    },
+    "openvino_ir_files": {
+      "metadata.yaml": "274bff110b90beeddf8c9d1c45b4e1ddcfdde2e93b7c3e7334b5aed598b5f968",
+      "yolo26n.bin": "f346e752a3b748d9577ce6dc48a3df168d099a4e5ba3357be504dd97661c0ca3",
+      "yolo26n.xml": "849c60ca74c8527e62b226caefc392a851a53bfa3cc46bfd6ea326c4c241ea66"
+    }
+  }
+}

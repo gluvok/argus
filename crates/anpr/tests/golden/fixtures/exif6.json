@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "app_tree_sha": "f09835392581bf626cbedf53211498e388fbd0a3",
+    "floats": "rounded to 6 dp",
+    "machine": "aarch64",
+    "python": "3.14.11",
+    "recorder": "tools/oracle/record_argus.py",
+    "recorder_git_sha": "25cb68f34a7a50dffd12e59bfc40691edb659d19",
+    "versions": {
+      "fast-alpr": "0.4.0",
+      "fast-plate-ocr": "1.1.0",
+      "fastapi": "0.165.0",
+      "numpy": "2.5.5",
+      "onnxruntime": "1.32.0",
+      "open-image-models": "0.6.0",
+      "opencv-python-headless": "5.1.0.95",
+      "openvino": "2026.4.1",
+      "pillow": "13.0.0",
+      "rapidocr": "3.10.0",
+      "ultralytics": "8.4.216"
+    }
+  },
+  "exif_orientation": 6,
+  "file_sha256": "08b1496309fed61c4a93f8c130ca9e7f224c2542df317953c4af9d211ef1c3ca",
+  "oriented_height": 48,
+  "oriented_rgb_mean": [133.537109, 126.59375, 124.991536],
+  "oriented_rgb_sha256": "a61d95e8b4eb5b46e78220c941fdadbbb20df2046a903b92937ab3be9d956453",
+  "oriented_width": 32,
+  "stored_height": 32,
+  "stored_width": 48
+}
