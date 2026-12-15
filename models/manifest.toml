@@ -14,3 +14,68 @@ name = "yolo26n.pt"
 url = "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt"
 sha256 = "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef"
 tofu = false
+
+# Third-party runtime models (fetched by scripts/fetch-models.sh into the
+# gitignored models/ directory; Rust loads them through anpr::models::load_verified).
+# Upstream hash provenance is stated per entry:
+#   "GitHub release digest"  = sha256 shown by the GitHub releases API for the asset.
+#   "rapidocr default_models.yaml" = SHA256 published in the rapidocr 3.10.0 wheel.
+#   tofu = true              = no upstream hash exists; value is the first-fetch hash
+#                              recorded by tools/oracle/prefetch_argus.py (needs approval).
+# The `assets` and `arg-plates` GitHub tags are moving buckets, not immutable
+# releases, so the sha256 is the only pin.
+
+# fast-alpr plate detector (open-image-models 0.6.0). The GitHub API publishes no
+# digest for this 2024 asset, hence tofu.
+[[model]]
+name = "fast_alpr_plate_detector"
+file = "yolo-v9-s-608-license-plates-end2end.onnx"
+url = "https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-s-608-license-plates-end2end.onnx"
+sha256 = "2b878b38d9aa07b6ddc3ea75c4ffcb39869bc5c218e0a14002f60ab2f7b0be9a"
+tofu = true
+licence = "MIT"
+
+# fast-plate-ocr 1.1.0 OCR model. Hash: GitHub release digest.
+[[model]]
+name = "fast_alpr_plate_ocr"
+file = "cct_xs_v2_global.onnx"
+url = "https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/cct_xs_v2_global.onnx"
+sha256 = "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44"
+tofu = false
+licence = "MIT"
+
+# Plate config (alphabet, image size, colour mode) for the OCR model above. Hash: GitHub release digest.
+[[model]]
+name = "fast_alpr_plate_ocr_config"
+file = "cct_xs_v2_global_plate_config.yaml"
+url = "https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/cct_xs_v2_global_plate_config.yaml"
+sha256 = "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6"
+tofu = false
+licence = "MIT"
+
+# rapidocr 3.10.0 default models (OpenVINO engine reads the onnx files). Hash:
+# rapidocr default_models.yaml. The PP-OCRv6 rec model carries its character
+# dictionary inside the onnx file, so there is no separate dict file.
+[[model]]
+name = "rapidocr_det"
+file = "PP-OCRv6_det_small.onnx"
+url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx"
+sha256 = "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f"
+tofu = false
+licence = "Apache-2.0"
+
+[[model]]
+name = "rapidocr_cls"
+file = "ch_ppocr_mobile_v2.0_cls_mobile.onnx"
+url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx"
+sha256 = "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+tofu = false
+licence = "Apache-2.0"
+
+[[model]]
+name = "rapidocr_rec"
+file = "PP-OCRv6_rec_small.onnx"
+url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx"
+sha256 = "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"
+tofu = false
+licence = "Apache-2.0"
