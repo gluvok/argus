@@ -10,4 +10,7 @@ uv run ty check
 echo "==> [pre-push] Running Pytest suite..."
 uv run pytest
 
+echo "==> [pre-push] Running Rust fmt, clippy and tests in Docker..."
+docker/run.sh docker/verify.sh
+
 echo "==> [pre-push] All checks passed successfully. Pushing..."
