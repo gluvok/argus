@@ -17,6 +17,9 @@ fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${ARGUS_BUILD_IMAGE:-argus-build:dev}"
+# Separate checkouts (git worktrees) building at the same time must not share
+# one target/ volume, since every checkout is mounted at the same /work path.
+TARGET_VOLUME="${ARGUS_TARGET_VOLUME:-argus-cargo-target}"
 
 TTY=()
 if [[ -t 0 && -t 1 ]]; then
@@ -27,7 +30,7 @@ exec docker run --rm -i ${TTY[@]+"${TTY[@]}"} \
   --platform linux/arm64 \
   --mount "type=bind,source=${REPO},target=/work" \
   --mount "type=volume,source=argus-cargo-registry,target=/usr/local/cargo/registry" \
-  --mount "type=volume,source=argus-cargo-target,target=/work/target" \
+  --mount "type=volume,source=${TARGET_VOLUME},target=/work/target" \
   --env CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
   --workdir /work \
   "${IMAGE}" "$@"
