@@ -21,8 +21,9 @@ pub const DEFAULT_YOLO_IMGSZ: u32 = 640;
 /// Whether YOLO NMS runs class-agnostically across all classes.
 pub const YOLO_AGNOSTIC_NMS: bool = true;
 
-/// IoU threshold used during YOLO agnostic NMS.
-pub const YOLO_NMS_IOU_THRESH: f32 = 0.70;
+/// IoU threshold used during YOLO agnostic NMS. Python passes no `iou`, so it
+/// gets the ultralytics 8.4.216 predict default of 0.5 (cfg/default.yaml:56).
+pub const YOLO_NMS_IOU_THRESH: f32 = 0.5;
 
 /// Maximum detections retained after YOLO NMS.
 pub const YOLO_MAX_DET: usize = 300;

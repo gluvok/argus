@@ -179,7 +179,7 @@ fn fill_letterbox_tensor(resized: &RgbImage, side: usize, left: usize, top: usiz
 }
 
 /// Post-process `[1, 4 + C, A]` raw YOLO output: filter by `conf_floor`, run
-/// class-agnostic NMS (`IoU > 0.70`, `max_det = 300`), and rescale to original
+/// class-agnostic NMS (`IoU > 0.5`, `max_det = 300`), and rescale to original
 /// image pixel coordinates clamped to `[0, orig_w] x [0, orig_h]`.
 pub fn postprocess_yolo_output(
     output: ArrayViewD<'_, f32>,
