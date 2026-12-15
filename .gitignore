@@ -200,3 +200,8 @@ debug_crops/
 # Scratch documentation
 docs/analysis/
 docs/plans/
+
+# Models: only the exported ONNX and its manifest are tracked.
+models/*
+!models/yolo26n.onnx
+!models/manifest.toml
