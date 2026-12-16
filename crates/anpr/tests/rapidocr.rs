@@ -10,10 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anpr::image_input::load_rgb_path;
 use anpr::imgops::enhance_contrast;
+use anpr::models::load_verified;
 use anpr::rapidocr::{
     EXPECTED_CHAR_COUNT, LimitType, Quad, RapidOcrBackend, RapidOcrConfig, RapidOcrEngine,
-    RapidOcrError, RapidOcrRawResult, clipper, ctc_greedy_decode, db_postprocess, geometry,
-    load_verified_chars, mask, run_rapidocr_inference_with, sorted_boxes, warm_up_with, warp,
+    RapidOcrError, RapidOcrRawResult, clipper, ctc_greedy_decode, db_postprocess, det_preprocess,
+    geometry, load_verified_chars, mask, preprocess, rec, run_rapidocr_inference_with,
+    sorted_boxes, warm_up_with, warp,
 };
 use anpr::spatial::OcrToken;
 use image::{Rgb, RgbImage, imageops::crop_imm};
@@ -252,7 +254,9 @@ fn gradient_image() -> RgbImage {
 fn rotate_crop_matches_cv2_warp_perspective() {
     let img = gradient_image();
     let quad = [[4.0, 3.0], [20.0, 5.0], [19.0, 13.0], [3.0, 11.0]];
-    let crop = warp::get_rotate_crop_image(&img, &quad).expect("crop");
+    let crop = warp::get_rotate_crop_image(&img, &quad)
+        .expect("within budget")
+        .expect("crop");
     assert_eq!(crop.dimensions(), (16, 8));
     // cv2 5.1.0 aarch64 output, channels 0 (8x) and 2 (x*y), rows 0 and 7.
     let expected: [(usize, u32, [u8; 16]); 4] = [
@@ -291,13 +295,133 @@ fn rotate_crop_matches_cv2_warp_perspective() {
     }
     // A 6 x 14 box is at least 1.5x taller than wide: rotated 90 degrees CCW.
     let tall_quad = [[4.0, 3.0], [10.0, 3.0], [10.0, 17.0], [4.0, 17.0]];
-    let tall = warp::get_rotate_crop_image(&img, &tall_quad).expect("crop");
+    let tall = warp::get_rotate_crop_image(&img, &tall_quad)
+        .expect("within budget")
+        .expect("crop");
     assert_eq!(tall.dimensions(), (14, 6));
     let expected: Vec<u8> = (0..14).map(|i| 36 + 12 * i).collect();
     for y in 0..6 {
         let row: Vec<u8> = (0..14).map(|x| tall.get_pixel(x, y)[1]).collect();
         assert_eq!(row, expected, "row {y}");
     }
+}
+
+fn assert_over_budget(stage: &str, width: u64, height: u64, batch: u64) {
+    let got = preprocess::checked_dims(stage, width, height, batch);
+    assert!(
+        matches!(got, Err(RapidOcrError::InvalidShape(_))),
+        "{stage} {batch}x{width}x{height} must exceed the pixel budget, got {got:?}"
+    );
+}
+
+/// 2000 x 1 upload: `increase_min_side` x30 gives 60000 x 32, vertical padding
+/// `(60000 / 8) * 2` rows gives 60000 x 15000, det (short side >= 736) 60000 x 15008.
+#[test]
+fn pixel_budget_rejects_2000x1_upload_stage_targets() {
+    assert_over_budget("vertical padding", 60_000, 15_000, 1);
+    assert_over_budget("det resize", 60_000, 15_008, 1);
+}
+
+/// 2000 x 3 upload: x10 gives 20000 x 32, padding 20000 x 5000, det 20000 x 4992.
+/// 1 x 2000 (tall, never padded): 32 x 60000, det x23 gives 736 x 1380000.
+#[test]
+fn pixel_budget_rejects_2000x3_and_tall_upload_stage_targets() {
+    assert_over_budget("vertical padding", 20_000, 5_000, 1);
+    assert_over_budget("det resize", 20_000, 4_992, 1);
+    assert_over_budget("det resize", 736, 1_380_000, 1);
+    // Rec batch of six crops whose widest is 60000 x 4: width 48 * 15000.
+    assert_over_budget("rec batch", 720_000, 48, 6);
+}
+
+#[test]
+fn pixel_budget_admits_legit_worst_case_up_to_exactly_8_mpx() {
+    // Largest legit work image: max_side_len 2000 square, det leaves it as is.
+    assert_eq!(
+        preprocess::checked_dims("det resize", 2000, 2000, 1).ok(),
+        Some((2000, 2000))
+    );
+    assert_eq!(
+        preprocess::checked_dims("det resize", 4000, 2000, 1).ok(),
+        Some((4000, 2000))
+    );
+    // 6 x 48 x 27777 = 7,999,776 px fits; one column more is 8,000,064.
+    assert_eq!(
+        preprocess::checked_dims("rec batch", 27_777, 48, 6).ok(),
+        Some((27_777, 48))
+    );
+    assert_over_budget("rec batch", 27_778, 48, 6);
+    assert_over_budget("det resize", 8_000_001, 1, 1);
+    assert_over_budget("det resize", u64::MAX, u64::MAX, u64::MAX);
+    assert_over_budget("det resize", 0, 1 << 33, 1);
+}
+
+fn is_over_budget<T>(result: &Result<T, RapidOcrError>) -> bool {
+    matches!(result, Err(RapidOcrError::InvalidShape(_)))
+}
+
+/// Each stage refuses its over-budget target before allocating it; the only
+/// images allocated here are the inputs (at most 60000 x 32).
+#[test]
+fn extreme_aspect_stages_fail_before_allocating() {
+    let cfg = RapidOcrConfig::default();
+    for (w, h, scaled_w) in [(2000, 1, 60_000), (2000, 3, 20_000)] {
+        let scaled = preprocess::preprocess_img(&RgbImage::new(w, h), &cfg.global)
+            .expect("preprocess target is 1.92 Mpx at most");
+        assert_eq!(scaled.img.dimensions(), (scaled_w, 32), "{w}x{h}");
+        let padded = preprocess::apply_vertical_padding(&scaled.img, &cfg.global);
+        assert!(is_over_budget(&padded), "{w}x{h} vertical padding");
+    }
+    let tall = det_preprocess(&RgbImage::new(32, 60_000), &cfg.det);
+    assert!(is_over_budget(&tall), "32x60000 det resize");
+    let quad = [[0.0, 0.0], [4000.0, 0.0], [4000.0, 2001.0], [0.0, 2001.0]];
+    let crop = warp::get_rotate_crop_image(&gradient_image(), &quad);
+    assert!(is_over_budget(&crop), "4000x2001 crop");
+}
+
+#[test]
+fn legit_worst_case_stages_stay_within_budget() {
+    let cfg = RapidOcrConfig::default();
+    // 2000 x 30 strip is wide: (250 * 2 - 30) / 2 = 235 black rows each side.
+    let (padded, pad) = preprocess::apply_vertical_padding(&RgbImage::new(2000, 30), &cfg.global)
+        .expect("2000x500 is within budget");
+    assert_eq!((padded.dimensions(), pad), ((2000, 500), 235));
+    // max_side_len square: short side >= 736 so no upscale, 2000 rounds to 1984.
+    let tensor = det_preprocess(&RgbImage::new(2000, 2000), &cfg.det)
+        .expect("1984x1984 is within budget")
+        .expect("non-empty target");
+    assert_eq!(tensor.shape(), &[1, 3, 1984, 1984]);
+}
+
+#[test]
+fn rec_batch_over_budget_fails_before_building_the_tensor() {
+    std::env::set_current_dir(PathBuf::from(REPO_ROOT)).expect("cwd = repo root (models/)");
+    let session = Mutex::new(load_verified("rapidocr_rec").expect("verified rec model"));
+    let chars = load_verified_chars().expect("verified rec chars");
+    let cfg = RapidOcrConfig::default().rec;
+    // 60000 x 4 crop: 1 x 48 x (48 * 15000) = 34,560,000 px.
+    let crops = [RgbImage::new(60_000, 4)];
+    let result = rec::recognize_crops(&session, &crops, &chars, &cfg);
+    assert!(is_over_budget(&result), "{result:?}");
+}
+
+/// The 2000 x 1 / 2000 x 3 / 1 x 2000 uploads would need 2.7 GB to 12 GB
+/// buffers; the engine reports `InvalidShape` and `run` returns no tokens.
+#[test]
+fn engine_returns_no_tokens_for_over_budget_extreme_aspect_uploads() {
+    std::env::set_current_dir(PathBuf::from(REPO_ROOT)).expect("cwd = repo root (models/)");
+    let engine = RapidOcrEngine::new().expect("load verified RapidOCR sessions");
+    for (w, h) in [(2000, 1), (2000, 3), (1, 2000)] {
+        let img = RgbImage::from_pixel(w, h, Rgb([255, 255, 255]));
+        let raw = engine.run_raw(&img);
+        assert!(is_over_budget(&raw), "{w}x{h}: {raw:?}");
+        assert!(engine.run(&img).is_empty(), "{w}x{h}");
+    }
+    let legit = engine.run_raw(&RgbImage::new(2000, 2000));
+    assert_eq!(
+        legit.ok(),
+        Some(RapidOcrRawResult::default()),
+        "blank 2000x2000"
+    );
 }
 
 struct FailingBackend;

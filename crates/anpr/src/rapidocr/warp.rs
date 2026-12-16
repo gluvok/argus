@@ -8,7 +8,9 @@
 
 use image::{RgbImage, imageops};
 
+use super::error::RapidOcrError;
 use super::geometry::Quad;
+use super::preprocess::checked_dims;
 
 const CUBIC_A: f64 = -0.75;
 /// binary16: 10 explicit mantissa bits, smallest normal exponent -14.
@@ -159,22 +161,28 @@ fn warp(img: &RgbImage, inv: &[f32; 9], out_w: u32, out_h: u32) -> RgbImage {
 }
 
 /// Perspective-crop `quad` from `img`; `None` when the crop is empty or the
-/// transform is singular (cv2 would raise there).
-#[must_use]
-pub fn get_rotate_crop_image(img: &RgbImage, quad: &Quad) -> Option<RgbImage> {
+/// transform is singular (cv2 would raise there), `InvalidShape` when the
+/// crop exceeds [`MAX_STAGE_PIXELS`](super::preprocess::MAX_STAGE_PIXELS).
+pub fn get_rotate_crop_image(
+    img: &RgbImage,
+    quad: &Quad,
+) -> Result<Option<RgbImage>, RapidOcrError> {
     let norm = |a: [f64; 2], b: [f64; 2]| ((a[0] - b[0]) as f32).hypot((a[1] - b[1]) as f32);
     let crop_w = norm(quad[0], quad[1]).max(norm(quad[2], quad[3])) as u32;
     let crop_h = norm(quad[0], quad[3]).max(norm(quad[1], quad[2])) as u32;
     if crop_w == 0 || crop_h == 0 || img.width() == 0 || img.height() == 0 {
-        return None;
+        return Ok(None);
     }
+    checked_dims("crop warp", crop_w.into(), crop_h.into(), 1)?;
     let (fw, fh) = (f64::from(crop_w), f64::from(crop_h));
     let dst = [[0.0, 0.0], [fw, 0.0], [fw, fh], [0.0, fh]];
-    let inv = invert3(&perspective_transform(quad, &dst)?)?;
+    let Some(inv) = perspective_transform(quad, &dst).and_then(|m| invert3(&m)) else {
+        return Ok(None);
+    };
     let out = warp(img, &inv.map(|v| v as f32), crop_w, crop_h);
     if fh / fw >= ROTATE_RATIO {
-        Some(imageops::rotate270(&out))
+        Ok(Some(imageops::rotate270(&out)))
     } else {
-        Some(out)
+        Ok(Some(out))
     }
 }
