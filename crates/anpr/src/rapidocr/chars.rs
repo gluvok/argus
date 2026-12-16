@@ -6,14 +6,16 @@ use sha2::{Digest, Sha256};
 
 use super::error::RapidOcrError;
 
-/// Expected number of entries in `rapidocr_rec_chars.json`.
+/// Expected number of entries in `rec_chars.json`.
 pub const EXPECTED_CHAR_COUNT: usize = 18_710;
 
 /// Expected SHA-256 of `"\n".join(chars)` matching `models.json`.
 pub const EXPECTED_CHAR_SHA256: &str =
     "f179d406aa6862abef950c1881ecc70b67a09728578ae0f8a37cdab1bf0b4634";
 
-const EMBEDDED_REC_CHARS: &str = include_str!("../../tests/golden/rapidocr_rec_chars.json");
+/// The PP-OCRv6 recognition dictionary the production decoder indexes into,
+/// recorded from the Python service (`models.json` holds its count and sha256).
+const EMBEDDED_REC_CHARS: &str = include_str!("rec_chars.json");
 
 #[derive(Deserialize)]
 struct RecCharsDoc {

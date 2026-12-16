@@ -13,7 +13,7 @@ const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
 const MAX_TOTAL_BYTES: u64 = 6_000_000;
 const RECOGNIZE_COUNT: usize = 57;
 const TEXT_EXTENSIONS: [&str; 3] = ["json", "md", "txt"];
-const REQUIRED_FILES: [&str; 16] = [
+const REQUIRED_FILES: [&str; 15] = [
     "README.md",
     "decode.json",
     "detections.json",
@@ -22,7 +22,6 @@ const REQUIRED_FILES: [&str; 16] = [
     "rapidocr_ort.json",
     "plate_rules_corpus.json",
     "models.json",
-    "rapidocr_rec_chars.json",
     "fixtures/exif6.jpg",
     "fixtures/exif6.json",
     "imgops/resize.json",

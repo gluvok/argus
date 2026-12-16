@@ -1,6 +1,8 @@
 //! Tests for `anpr::rapidocr` (Task A8). Expected values are literals taken
 //! from RapidOCR 3.10.0 / OpenCV 5.1 / pyclipper 1.4 run in Python, or from
-//! `tests/golden/{models,rapidocr,rapidocr_ort,rapidocr_rec_chars}.json`.
+//! `tests/golden/{models,rapidocr,rapidocr_ort}.json`; the recognition dictionary
+//! (`src/rapidocr/rec_chars.json`) is checked against the count and sha256 in
+//! `models.json`.
 
 use std::collections::BTreeMap;
 use std::fs;
