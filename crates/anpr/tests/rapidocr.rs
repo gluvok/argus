@@ -1,6 +1,6 @@
 //! Tests for `anpr::rapidocr` (Task A8). Expected values are literals taken
 //! from RapidOCR 3.10.0 / OpenCV 5.1 / pyclipper 1.4 run in Python, or from
-//! `tests/golden/{models,rapidocr,rapidocr_rec_chars}.json`.
+//! `tests/golden/{models,rapidocr,rapidocr_ort,rapidocr_rec_chars}.json`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -27,16 +27,11 @@ const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const GOLDEN_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
 const BOX_TOLERANCE_PX: i32 = 3;
 const SCORE_TOLERANCE: f64 = 0.03;
-/// Text-list match rate the A8 brief asks for (printed next to the result).
-const BRIEF_TEXT_TARGET: f64 = 0.95;
-/// Enforced regression floors, below the measured 63/127 text and 55/127
-/// text + tolerance matches. The golden was recorded with OpenVINO, whose ARM
-/// CPU plugin infers in float16 by default: RapidOCR 3.10 itself on ONNX
-/// Runtime float32 (or OpenVINO forced to f32) matches only 82/127 golden text
-/// lists and also misses the score tolerance on some of those, so the brief's
-/// 95 % is not reachable by a float32 port. See the A8 report.
-const MIN_TEXT_MATCH: f64 = 0.45;
-const MIN_TOLERANCE_MATCH: f64 = 0.40;
+/// Share of the 127 inputs whose text list (and boxes and scores) must match
+/// the ONNX Runtime golden.
+const MIN_MATCH_RATE: f64 = 0.95;
+/// 57 frames + 59 vehicle crops + 11 contrast-enhanced retries.
+const GOLDEN_INPUTS: usize = 127;
 
 fn models_json_rapidocr() -> Value {
     let raw = fs::read_to_string(format!("{GOLDEN_DIR}/models.json")).expect("read models.json");
@@ -259,20 +254,40 @@ fn rotate_crop_matches_cv2_warp_perspective() {
     let quad = [[4.0, 3.0], [20.0, 5.0], [19.0, 13.0], [3.0, 11.0]];
     let crop = warp::get_rotate_crop_image(&img, &quad).expect("crop");
     assert_eq!(crop.dimensions(), (16, 8));
-    let first_row: Vec<i32> = (0..16).map(|i| 32 + 8 * i).collect();
-    let last_row = [
-        25, 33, 41, 49, 57, 65, 73, 81, 89, 98, 105, 113, 122, 129, 138, 145,
+    // cv2 5.1.0 aarch64 output, channels 0 (8x) and 2 (x*y), rows 0 and 7.
+    let expected: [(usize, u32, [u8; 16]); 4] = [
+        (
+            0,
+            0,
+            [
+                32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152,
+            ],
+        ),
+        (
+            0,
+            7,
+            [
+                25, 33, 41, 49, 57, 65, 73, 81, 89, 98, 105, 113, 122, 129, 138, 145,
+            ],
+        ),
+        (
+            2,
+            0,
+            [
+                12, 16, 20, 24, 28, 32, 37, 42, 48, 54, 60, 66, 72, 78, 85, 92,
+            ],
+        ),
+        (
+            2,
+            7,
+            [
+                32, 42, 53, 64, 75, 87, 98, 110, 123, 136, 149, 162, 174, 188, 201, 215,
+            ],
+        ),
     ];
-    for (x, (&first, &last)) in first_row.iter().zip(&last_row).enumerate() {
-        // OpenCV's SIMD bicubic kernel may round one grey level differently.
-        assert!(
-            (i32::from(crop.get_pixel(x as u32, 0)[0]) - first).abs() <= 1,
-            "row 0 x {x}"
-        );
-        assert!(
-            (i32::from(crop.get_pixel(x as u32, 7)[0]) - last).abs() <= 1,
-            "row 7 x {x}"
-        );
+    for (c, y, row) in expected {
+        let got: Vec<u8> = (0..16).map(|x| crop.get_pixel(x, y)[c]).collect();
+        assert_eq!(got, row, "channel {c} row {y}");
     }
     // A 6 x 14 box is at least 1.5x taller than wide: rotated 90 degrees CCW.
     let tall_quad = [[4.0, 3.0], [10.0, 3.0], [10.0, 17.0], [4.0, 17.0]];
@@ -415,85 +430,124 @@ fn check_input(label: &str, actual: &[OcrToken], expected: &[OcrToken], stats: &
     stats.full_ok += 1;
 }
 
-fn run_input(
-    label: &str,
-    engine: &RapidOcrEngine,
-    img: &RgbImage,
-    input: &GoldenInput,
-    stats: &mut Stats,
-) {
-    check_input(label, &engine.run(img), &input.tokens, stats);
-    if let Some(retry) = &input.retry {
-        let enhanced = enhance_contrast(img).expect("enhance_contrast");
-        check_input(
-            &format!("{label}/retry"),
-            &engine.run(&enhanced),
-            &retry.tokens,
-            stats,
-        );
-    }
+/// Engine output per input label (`N.jpg/full`, `N.jpg/vehicle[i]`, `.../retry`),
+/// in golden order.
+type Outputs = Vec<(String, Vec<OcrToken>)>;
+
+/// One golden input: label, expected tokens, expected retry tokens if any.
+type ExpectedInput<'a> = (String, &'a [OcrToken], Option<&'a [OcrToken]>);
+
+fn load_golden(file: &str) -> GoldenRapidOcr {
+    let raw = fs::read_to_string(format!("{GOLDEN_DIR}/{file}")).expect("read golden");
+    let oracle: GoldenRapidOcr = serde_json::from_str(&raw).expect("parse golden");
+    assert_eq!(oracle.images.len(), 57, "{file}");
+    oracle
 }
 
-fn run_golden(engine: &RapidOcrEngine) -> Stats {
-    let raw =
-        fs::read_to_string(format!("{GOLDEN_DIR}/rapidocr.json")).expect("read rapidocr.json");
-    let oracle: GoldenRapidOcr = serde_json::from_str(&raw).expect("parse rapidocr.json");
-    assert_eq!(oracle.images.len(), 57);
-    let mut stats = Stats::default();
+/// `(label, image, expected input)` for every input of `oracle`, retries included.
+fn golden_inputs(oracle: &GoldenRapidOcr) -> Vec<ExpectedInput<'_>> {
+    let mut out = Vec::new();
     for (name, entry) in &oracle.images {
-        let path = PathBuf::from(REPO_ROOT).join("tests/images").join(name);
-        let img = load_rgb_path(&path).expect("load image");
-        run_input(
-            &format!("{name}/full"),
-            engine,
-            &img,
-            &entry.full,
-            &mut stats,
+        let all = std::iter::once((format!("{name}/full"), &entry.full)).chain(
+            entry
+                .vehicles
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (format!("{name}/vehicle[{i}]"), v)),
         );
-        for (i, veh) in entry.vehicles.iter().enumerate() {
-            let [x1, y1, x2, y2] = veh.crop_box.expect("vehicle crop box");
-            let crop = crop_imm(&img, x1, y1, x2 - x1, y2 - y1).to_image();
-            run_input(
-                &format!("{name}/vehicle[{i}]"),
-                engine,
-                &crop,
-                veh,
-                &mut stats,
-            );
+        for (label, input) in all {
+            let retry = input.retry.as_ref().map(|r| r.tokens.as_slice());
+            out.push((label, input.tokens.as_slice(), retry));
+        }
+    }
+    out
+}
+
+fn input_image(label: &str, oracle: &GoldenRapidOcr) -> RgbImage {
+    let (name, which) = label.split_once('/').expect("label");
+    let img = load_rgb_path(&PathBuf::from(REPO_ROOT).join("tests/images").join(name))
+        .expect("load image");
+    let Some(idx) = which
+        .strip_prefix("vehicle[")
+        .and_then(|r| r.strip_suffix(']'))
+    else {
+        return img;
+    };
+    let veh = &oracle.images[name].vehicles[idx.parse::<usize>().expect("vehicle index")];
+    let [x1, y1, x2, y2] = veh.crop_box.expect("vehicle crop box");
+    crop_imm(&img, x1, y1, x2 - x1, y2 - y1).to_image()
+}
+
+/// Runs the engine on every input of `oracle` (and its contrast retry).
+fn run_engine(engine: &RapidOcrEngine, oracle: &GoldenRapidOcr) -> Outputs {
+    let mut out = Outputs::new();
+    for (label, _, retry) in golden_inputs(oracle) {
+        let img = input_image(&label, oracle);
+        out.push((label.clone(), engine.run(&img)));
+        if retry.is_some() {
+            let enhanced = enhance_contrast(&img).expect("enhance_contrast");
+            out.push((format!("{label}/retry"), engine.run(&enhanced)));
+        }
+    }
+    out
+}
+
+fn compare(outputs: &Outputs, oracle: &GoldenRapidOcr) -> Stats {
+    let actual: BTreeMap<&str, &[OcrToken]> = outputs
+        .iter()
+        .map(|(l, t)| (l.as_str(), t.as_slice()))
+        .collect();
+    let mut stats = Stats::default();
+    for (label, tokens, retry) in golden_inputs(oracle) {
+        let expected = std::iter::once((label.clone(), tokens))
+            .chain(retry.map(|r| (format!("{label}/retry"), r)));
+        for (l, exp) in expected {
+            let got = actual.get(l.as_str()).copied().unwrap_or_default();
+            check_input(&l, got, exp, &mut stats);
         }
     }
     stats
 }
 
+fn report(name: &str, stats: &Stats) -> (f64, f64) {
+    for miss in &stats.misses {
+        println!("MISS[{name}] {miss}");
+    }
+    let rate = |n: usize| n as f64 / stats.inputs as f64;
+    println!(
+        "RapidOCR vs {name}: {} inputs; text lists exact {} ({:.2}%); text + box +-{BOX_TOLERANCE_PX}px + score +-{SCORE_TOLERANCE} {} ({:.2}%)",
+        stats.inputs,
+        stats.text_ok,
+        rate(stats.text_ok) * 100.0,
+        stats.full_ok,
+        rate(stats.full_ok) * 100.0,
+    );
+    (rate(stats.text_ok), rate(stats.full_ok))
+}
+
+/// Judged against the ONNX Runtime f32 golden (`rapidocr_ort.json`): same
+/// models and params as production, but reachable from `ort`. Production
+/// (`rapidocr.json`, OpenVINO fp16 on ARM) is compared for the record only.
 #[test]
 fn golden_rapidocr_oracle_parity() {
     std::env::set_current_dir(PathBuf::from(REPO_ROOT)).expect("cwd = repo root (models/)");
     let engine = RapidOcrEngine::new().expect("load verified RapidOCR sessions");
     assert!(engine.warm_up(), "warm-up on a 64x128 frame must succeed");
-    let stats = run_golden(&engine);
-    for miss in &stats.misses {
-        println!("MISS {miss}");
-    }
-    let pct = |n: usize| n as f64 / stats.inputs as f64 * 100.0;
-    println!(
-        "RapidOCR golden: {} inputs; text lists exact {} ({:.2}%); text + box +-{BOX_TOLERANCE_PX}px + score +-{SCORE_TOLERANCE} {} ({:.2}%); brief target {:.0}%",
-        stats.inputs,
-        stats.text_ok,
-        pct(stats.text_ok),
-        stats.full_ok,
-        pct(stats.full_ok),
-        BRIEF_TEXT_TARGET * 100.0
-    );
-    assert_eq!(
-        stats.inputs, 127,
-        "57 full + 59 vehicle inputs + 11 retries"
+    let ort_golden = load_golden("rapidocr_ort.json");
+    let outputs = run_engine(&engine, &ort_golden);
+    assert_eq!(outputs.len(), GOLDEN_INPUTS);
+
+    let production = compare(&outputs, &load_golden("rapidocr.json"));
+    report("rapidocr.json (OpenVINO fp16, not asserted)", &production);
+    let ort = compare(&outputs, &ort_golden);
+    let (text_rate, full_rate) = report("rapidocr_ort.json", &ort);
+    assert_eq!(ort.inputs, GOLDEN_INPUTS);
+    assert!(
+        text_rate >= MIN_MATCH_RATE,
+        "text lists exact below {MIN_MATCH_RATE}"
     );
     assert!(
-        pct(stats.text_ok) >= MIN_TEXT_MATCH * 100.0,
-        "text match below floor"
-    );
-    assert!(
-        pct(stats.full_ok) >= MIN_TOLERANCE_MATCH * 100.0,
-        "tolerance match below floor"
+        full_rate >= MIN_MATCH_RATE,
+        "box/score tolerance below {MIN_MATCH_RATE}"
     );
 }
