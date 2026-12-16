@@ -704,6 +704,10 @@ STAGES = {
         "order": "rgb",
         "how": "fast-plate-ocr input: padded plate crop resized to img_width x img_height of the plate config (128x64), no aspect-ratio keeping; INTER_LINEAR in production",
     },
+    "det_preprocess": {
+        "order": "rgb",
+        "how": "RapidOCR Global.use_preprocess_img (resize_image_within_bounds) before Det: a side above max_side_len 2000 or below min_side_len 30 gives a cv2.resize to sides rounded to multiples of 32 (e.g. 2560x1440 to 1984x1120); whole frame and vehicle crop; cv2.resize default (linear) in production. When it fires, Det receives the resized image and det_limit records nothing for that input",
+    },
     "det_limit": {
         "order": "rgb",
         "how": "RapidOCR Det resize (limit_type min, limit_side_len 736, sides rounded to multiples of 32) of the whole frame and of each vehicle crop; cv2.resize default (linear) in production",
@@ -875,6 +879,23 @@ def check_enhance(rgb: np.ndarray, scale: float) -> None:
         raise SystemExit(f"record: enhance_contrast does not start with the expected cv2.resize call: {first.args[1:]} {first.kwargs}")
 
 
+def rapid_preprocess(log: ResizeLog, stages: Stages, kind: str, image: str, frame: np.ndarray, region: list[int]) -> np.ndarray | None:
+    """RapidOCR Global.use_preprocess_img: resize_image_within_bounds before Det; the resized image, None if unchanged."""
+    from rapidocr.utils.process_img import resize_image_within_bounds
+
+    rgb = frame[region[1] : region[3], region[0] : region[2]]
+    resized, _, _ = resize_image_within_bounds(rgb, stages.rapid.min_side_len, stages.rapid.max_side_len)
+    size = (resized.shape[1], resized.shape[0])
+    if size == (rgb.shape[1], rgb.shape[0]):
+        return None
+    if not np.array_equal(cv2.resize(rgb, size), resized):
+        raise SystemExit("record: RapidOCR preprocess resize is not a single cv2.resize at its output size")
+    if kind == "frame":
+        verify_order(log, "det_preprocess", rgb, lambda: stages.rapid(rgb))
+    log.add("det_preprocess", kind, image, frame, region, size)
+    return resized
+
+
 def whole_input_stages(log: ResizeLog, stages: Stages, kind: str, image: str, frame: np.ndarray, region: list[int]) -> None:
     """Letterbox, RapidOCR Det and enhance stages for a whole input (a frame or a vehicle crop)."""
     rgb = frame[region[1] : region[3], region[0] : region[2]]
@@ -888,11 +909,15 @@ def whole_input_stages(log: ResizeLog, stages: Stages, kind: str, image: str, fr
                 call = (lambda: stages.detector().detect(Image.fromarray(rgb))) if side == LETTERBOX_YOLO else (lambda: stages.alpr.detector.predict(np.ascontiguousarray(rgb[..., ::-1])))
                 verify_order(log, f"letterbox{side}", rgb, call)
             log.add(f"letterbox{side}", kind, image, frame, region, dsize)
-    lib = stages.rapid.text_det.preprocess_op.resize(rgb)
+    preprocessed = rapid_preprocess(log, stages, kind, image, frame, region)
+    det_input = rgb if preprocessed is None else preprocessed
+    lib = stages.rapid.text_det.preprocess_op.resize(det_input)
     det_size = (lib.shape[1], lib.shape[0])
-    if not np.array_equal(cv2.resize(rgb, det_size), lib):
+    if not np.array_equal(cv2.resize(det_input, det_size), lib):
         raise SystemExit("record: RapidOCR Det resize is not cv2.resize at its output size")
-    if det_size != (width, height):
+    if det_size != (det_input.shape[1], det_input.shape[0]):
+        if preprocessed is not None:
+            raise SystemExit(f"record: {image} {region}: Det resizes the preprocessed image, which is not a region of the frame")
         if kind == "frame":
             verify_order(log, "det_limit", rgb, lambda: stages.rapid(rgb))
         log.add("det_limit", kind, image, frame, region, det_size)
@@ -960,6 +985,8 @@ def text_stages(log: ResizeLog, stages: Stages, image: str, frame: np.ndarray, r
 
 def record_resize_real(log: ResizeLog, stages: Stages, key: str, img: Image.Image, vehicles: list[Any], fast: dict[str, Any], rapid: dict[str, Any]) -> None:
     """All real-size resize cases of one frame; the frame is the decoded RGB image, regions are in its coordinates."""
+    if cv2.getNumThreads() != 1:
+        raise SystemExit(f"record: cv2 runs with {cv2.getNumThreads()} threads, expected 1")
     frame = np.asarray(img)
     boxes = [box_list(v.box) or [] for v in vehicles]
     whole_input_stages(log, stages, "frame", key, frame, [0, 0, img.width, img.height])
@@ -1157,7 +1184,7 @@ coordinates. Image keys are `N.jpg` for tests/images/N.jpg, N = 1..57.
 - `rapidocr_ort.json`: same schema and keys as `rapidocr.json`, recorded with RapidOCR on ONNX Runtime f32 (CPUExecutionProvider) instead of the production OpenVINO engine (which runs fp16 on ARM and is not reachable from `ort`). The very same three model files (checked by name and sha256 against the manifest and against the OpenVINO engine), the same params otherwise, and the same 127 inputs: 57 frames, 59 vehicle crops and, wherever the OpenVINO record has a `retry`, the same enhance_contrast retry (11). `_meta` also carries `engine`, `model_files`, the resolved `config`, and `retry_divergences` (cascade retries ORT needed that OpenVINO did not, or the reverse; 0 means identical control flow). Judge ports of the RapidOCR models against this file, and the whole pipeline against `rapidocr.json` / `recognize/`.
 - `plate_rules_corpus.json`: `rows[{input, source, alnum_upper, parse_plate_info, normalize_candidate_strings, resolve_plate_from_text, is_decal_word, is_decal_word_alnum, is_phone_number, is_phone_number_alnum}]`; `source` is edge, test, ocr, synthetic or mutation; the `_alnum` flags apply the check to `alnum_upper(input)`.
 - `imgops/resize.json`: cv2.resize cases `{interp: linear|cubic, params:{dsize}|{fx,fy}, src, out}`; arrays are `{c, h, w, data}` (flat row-major uint8).
-- `imgops/resize_real.json`: cv2.resize at the sizes and channel counts the pipeline really uses, on real regions of the decoded (PIL, EXIF-transposed, RGB) frames. `sources[{id, kind, image, region [x1,y1,x2,y2] in frame pixels, size, rgb_sha256, green_sha256, src_png?}]` (kind: frame, vehicle, plate, text) and `cases[{stage, src, ch, interp, dsize [w,h], dir, out_sha256, out_png?, fx?}]`; `stages[name] = {order, how}`. To replay a case: decode the image, cut `region`, check `rgb_sha256`, build the source (3 channels: the region in the stage's `order`, `rgb` as cut or `bgr` with the channels reversed, which is what production hands cv2 and matters because cv2 5.1 aarch64 does not give the same result for a channel-permuted copy of the same pixels; 1 channel: the G plane, `green_sha256`, so resize is isolated from cvtColor), `cv2.resize(src, dsize, interpolation)` with `linear` = INTER_LINEAR and `cubic` = INTER_CUBIC, and compare the sha256 of the output bytes (row-major, channel-interleaved) with `out_sha256`. `enhance_scale` cases are called with `fx = fy = float(fx)` (a repr string, exact) and `dsize` is the size cv2 produced. `dir` is up, down or mixed against the source size (cases that would not resize are not recorded). A few cases per stage also keep the output (`out_png`) and the source region (`src_png`) as PNG for diagnosis. `stages` documents how each stage's dsize is derived; the recorder checks each against the library function it models (ultralytics LetterBox, open-image-models letterbox, fast-plate-ocr resize_image, RapidOCR Det/Rec/Cls resize, enhance_contrast). Both interpolations are recorded for every stage and both channel counts, although production uses linear everywhere but `enhance_scale`.
+- `imgops/resize_real.json`: cv2.resize at the sizes and channel counts the pipeline really uses, on real regions of the decoded (PIL, EXIF-transposed, RGB) frames. `sources[{id, kind, image, region [x1,y1,x2,y2] in frame pixels, size, rgb_sha256, green_sha256, src_png?}]` (kind: frame, vehicle, plate, text) and `cases[{stage, src, ch, interp, dsize [w,h], dir, out_sha256, out_png?, fx?}]`; `stages[name] = {order, how}`. To replay a case: decode the image, cut `region`, check `rgb_sha256`, build the source (3 channels: the region in the stage's `order`, `rgb` as cut or `bgr` with the channels reversed, which is what production hands cv2 and matters because cv2 5.1 aarch64 does not give the same result for a channel-permuted copy of the same pixels; 1 channel: the G plane, `green_sha256`, so resize is isolated from cvtColor), `cv2.resize(src, dsize, interpolation)` with `linear` = INTER_LINEAR and `cubic` = INTER_CUBIC, and compare the sha256 of the output bytes (row-major, channel-interleaved) with `out_sha256`. `enhance_scale` cases are called with `fx = fy = float(fx)` (a repr string, exact) and `dsize` is the size cv2 produced. `dir` is up, down or mixed against the source size (cases that would not resize are not recorded). Single thread: every cv2 output in these goldens was computed with `cv2.setNumThreads(0)` (cv2 then reports one thread, as in production Python, where importing ultralytics does the same). Replay with `cv2.setNumThreads(0)` or `1` first: under cv2's default multi-threading, 1-channel INTER_LINEAR upscales differ (hundreds of mismatches in a replay). Sources of `rec_h48` and `cls_h48` are axis-aligned boxes (the bounding box of each detected quad); production resizes warpPerspective crops, so these cases check the resize arithmetic at real sizes, not the exact production pixels. In a production batch a crop that is not the widest can come out 1 px wider than recorded (the cap `int(48*max_wh_ratio)` is per batch, the recorded one per box; ceil vs int). `det_preprocess` (RapidOCR `resize_image_within_bounds`, only for a side above 2000 or below 30) is recorded for the inputs where it changes the size; when it fires, Det works on the resized image and `det_limit` records nothing for that input. A few cases per stage also keep the output (`out_png`) and the source region (`src_png`) as PNG for diagnosis. `stages` documents how each stage's dsize is derived; the recorder checks each against the library function it models (ultralytics LetterBox, open-image-models letterbox, fast-plate-ocr resize_image, RapidOCR Det/Rec/Cls resize, enhance_contrast). Both interpolations are recorded for every stage and both channel counts, although production uses linear everywhere but `enhance_scale`.
 - `imgops/clahe.json`: `createCLAHE(2.5, (8, 8)).apply` on gray arrays `{src, out}`.
 - `imgops/filters.json`: `blackhat_rect` (MORPH_RECT, ksize), `subtract`, `gaussian_blur` (sigma 1, ksize 0), `add_weighted` (1.3 / -0.3 / 0), `cvt_color` cases, each with input and output arrays.
 - `imgops/enhance_trace.json`: enhance_contrast on a 32x24 synthetic image with every intermediate array (resize, gray, clahe, blackhat, subtract, blur, sharpen, output).
@@ -1170,6 +1197,11 @@ coordinates. Image keys are `N.jpg` for tests/images/N.jpg, N = 1..57.
 
 
 def run(args: argparse.Namespace) -> int:
+    # Production Python imports ultralytics, which sets cv2 to a single thread; do it explicitly so every cv2 output
+    # in the goldens is single-thread (1-channel INTER_LINEAR upscales differ under cv2's multi-threading).
+    cv2.setNumThreads(0)
+    if cv2.getNumThreads() != 1:
+        raise SystemExit(f"record: cv2 runs with {cv2.getNumThreads()} threads, expected 1")
     src = Path(args.src)
     sys.path.insert(0, str(src))
     verified = verify_models(Path(args.manifest), Path(args.scratch))
@@ -1189,7 +1221,7 @@ def run(args: argparse.Namespace) -> int:
         stages = Stages()
         records = record_images(writer, client, stages, resize_log, src / "tests" / "images", args.limit)
     write_images_json(writer, records, ort_engine_meta(stages, verified))
-    missing = sorted({"letterbox640", "letterbox608", "det_limit", "ocr_plate"} - resize_log.order_verified)
+    missing = sorted({"letterbox640", "letterbox608", "det_limit", "det_preprocess", "ocr_plate"} - resize_log.order_verified)
     if missing and args.limit is None:
         raise SystemExit(f"record: channel order of {missing} was never verified against production")
     writer.json("imgops/resize_real.json", resize_log.document(), limit=ROW_INLINE_MAX_CHARS)

@@ -5,11 +5,11 @@
     "machine": "aarch64",
     "python": "3.14.11",
     "recorder": "tools/oracle/record_argus.py",
-    "recorder_sha256": "c3b7297cbc07962c0ac56e361b8b4756493d0e6ed7644581a326fa96f0126db1",
+    "recorder_sha256": "00c125febbccecbe3d27e3a9158d6a3bdb87d156861bfd81a8bdc32443287231",
     "tests_tree_sha": "4cb7ad297a43f069529d8afd74a2f0a748c464e8",
     "versions": {"fast-alpr": "0.4.0", "fast-plate-ocr": "1.1.0", "fastapi": "0.165.0", "numpy": "2.5.5", "onnxruntime": "1.32.0", "open-image-models": "0.6.0", "opencv-python-headless": "5.1.0.95", "openvino": "2026.4.1", "pillow": "13.0.0", "rapidocr": "3.10.0", "ultralytics": "8.4.216"}
   },
-  "case_counts": {"cls_h48": 632, "det_limit": 444, "enhance_scale": 48, "letterbox608": 460, "letterbox640": 228, "ocr_plate": 584, "rec_h48": 632},
+  "case_counts": {"cls_h48": 632, "det_limit": 444, "det_preprocess": 4, "enhance_scale": 48, "letterbox608": 460, "letterbox640": 228, "ocr_plate": 584, "rec_h48": 632},
   "cases": [
     {"ch": 3, "dir": "down", "dsize": [640, 640], "interp": "linear", "out_sha256": "28e850fb4d1a9c5efad3344fbd6db4989f1cdb836a146b32b1c971647fdba7aa", "src": "s0001", "stage": "letterbox640"},
     {"ch": 3, "dir": "down", "dsize": [640, 640], "interp": "cubic", "out_sha256": "9c825d209dd9de8bd788c596dbc2d4d2a451ac0ddb1b5a60f04d8de2a7d92683", "src": "s0001", "stage": "letterbox640"},
@@ -555,6 +555,10 @@
     {"ch": 3, "dir": "down", "dsize": [608, 342], "interp": "cubic", "out_sha256": "d17f6880b8d9545b69d674ee8d36125384fe8e97dea9b78b289e9ce706ebcd45", "src": "s0078", "stage": "letterbox608"},
     {"ch": 1, "dir": "down", "dsize": [608, 342], "interp": "linear", "out_sha256": "783db85361d0d9ab25b2ece586025bdbe40c8367112e6f4d603cca276f88aba1", "src": "s0078", "stage": "letterbox608"},
     {"ch": 1, "dir": "down", "dsize": [608, 342], "interp": "cubic", "out_sha256": "f07f51849be51162e270d04c06b5441a39d8b1ddeb70b92a8bc029f8062dec6c", "src": "s0078", "stage": "letterbox608"},
+    {"ch": 3, "dir": "down", "dsize": [1984, 1120], "interp": "linear", "out_sha256": "7e3a6007b463e7707c3f97cc31544209120bfc2cc462f8c65b0af0e034f1dc87", "src": "s0078", "stage": "det_preprocess"},
+    {"ch": 3, "dir": "down", "dsize": [1984, 1120], "interp": "cubic", "out_sha256": "08b9417c3c139a9da9b3d27f6db54c840a2531298ea3026af3c3e6ac6ad31b24", "src": "s0078", "stage": "det_preprocess"},
+    {"ch": 1, "dir": "down", "dsize": [1984, 1120], "interp": "linear", "out_sha256": "a124f5b05b1c16114cca91a54ab0d773053d5330169c544c370251c2d30ab305", "src": "s0078", "stage": "det_preprocess"},
+    {"ch": 1, "dir": "down", "dsize": [1984, 1120], "interp": "cubic", "out_sha256": "fdc44f0eff727b5bb91dfe13dfa0a8d53e35ea706f01e5c0547a27810a81d8d7", "src": "s0078", "stage": "det_preprocess"},
     {"ch": 3, "dir": "up", "dsize": [554, 608], "interp": "linear", "out_sha256": "a1379c8b8d5705576143353245b2bf839f91eb854c1d0be3877e8b0d629be231", "src": "s0079", "stage": "letterbox608"},
     {"ch": 3, "dir": "up", "dsize": [554, 608], "interp": "cubic", "out_sha256": "a1d719d7de99b32c6e98e1eaefd55574f0b2abb6563ed21afc134eeafcc2c407", "src": "s0079", "stage": "letterbox608"},
     {"ch": 1, "dir": "up", "dsize": [554, 608], "interp": "linear", "out_sha256": "d8ba2712d34cd6a3e36866e121791fa080004597a069e5cafa4bc097c173422c", "src": "s0079", "stage": "letterbox608"},
@@ -3461,6 +3465,7 @@
   "stages": {
     "cls_h48": {"how": "RapidOCR Cls resize of the same text boxes to height 48, width min(ceil(48*w/h), 192); INTER_LINEAR in production", "order": "rgb"},
     "det_limit": {"how": "RapidOCR Det resize (limit_type min, limit_side_len 736, sides rounded to multiples of 32) of the whole frame and of each vehicle crop; cv2.resize default (linear) in production", "order": "rgb"},
+    "det_preprocess": {"how": "RapidOCR Global.use_preprocess_img (resize_image_within_bounds) before Det: a side above max_side_len 2000 or below min_side_len 30 gives a cv2.resize to sides rounded to multiples of 32 (e.g. 2560x1440 to 1984x1120); whole frame and vehicle crop; cv2.resize default (linear) in production. When it fires, Det receives the resized image and det_limit records nothing for that input", "order": "rgb"},
     "enhance_scale": {"how": "enhance_contrast upscale of an input with min(w,h) < 300: cv2.resize(fx=fy=scale, INTER_CUBIC); fx is a repr string because the golden writer rounds floats", "order": "rgb"},
     "letterbox608": {"how": "Fast-ALPR plate detector letterbox (open-image-models) of the whole frame and of each vehicle crop: dsize = round(size * min(608/h, 608/w)); INTER_LINEAR in production", "order": "bgr"},
     "letterbox640": {"how": "YOLO26n letterbox (ultralytics LetterBox) of the whole frame: dsize = round(size * min(640/h, 640/w)); INTER_LINEAR in production", "order": "bgr"},

@@ -119,7 +119,7 @@
     "precision": "float32 (CPUExecutionProvider)",
     "python": "3.14.11",
     "recorder": "tools/oracle/record_argus.py",
-    "recorder_sha256": "c3b7297cbc07962c0ac56e361b8b4756493d0e6ed7644581a326fa96f0126db1",
+    "recorder_sha256": "00c125febbccecbe3d27e3a9158d6a3bdb87d156861bfd81a8bdc32443287231",
     "retry_divergences": 0,
     "same_inputs_as": "rapidocr.json",
     "tests_tree_sha": "4cb7ad297a43f069529d8afd74a2f0a748c464e8",
