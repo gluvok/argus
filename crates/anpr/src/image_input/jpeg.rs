@@ -57,8 +57,12 @@ const RGB_CHANNELS: usize = 3;
 const SOI: [u8; 2] = [0xFF, 0xD8];
 const EXIF_PREFIX: &[u8] = b"Exif\0\0";
 const MARKER_APP1: u8 = 0xE1;
+const MARKER_SOF0: u8 = 0xC0;
+const MARKER_RST0: u8 = 0xD0;
 const MARKER_SOS: u8 = 0xDA;
 const MARKER_EOI: u8 = 0xD9;
+/// `FF 00` in scan data is a stuffed `FF` data byte.
+const STUFFED_ZERO: u8 = 0x00;
 
 /// libjpeg-turbo 3.1.0 warning texts (`JWRN_*` in `jerror.h`), cut at the first
 /// printf conversion. The list is closed: every fatal `JERR_*` text differs.
@@ -79,7 +83,8 @@ const BENIGN_WARNING_PREFIXES: &[&str] = &[
 /// Checks run in this order, all before any pixel buffer exists: the pixel
 /// budget from the SOF dimensions (so a frame over the cap or over libjpeg's
 /// 65,500 px axis limit gets the budget message), the libjpeg header, the
-/// budget again from the libjpeg header, and the presence of an EOI marker.
+/// budget again from the libjpeg header, and an EOI that libjpeg's marker
+/// reader reaches after the first scan ([`reaches_eoi`]).
 ///
 /// Warnings are accepted like Pillow does, with two guards. A file without an
 /// EOI after its first scan is truncated and rejected. TurboJPEG reports a
@@ -120,7 +125,7 @@ pub(super) fn decode(bytes: &[u8], error_prefix: &str) -> Result<Option<RgbImage
     let width = u32::try_from(header.width).map_err(|_| corrupt())?;
     let height = u32::try_from(header.height).map_err(|_| corrupt())?;
     check_pixel_budget(width, height)?;
-    if !layout.scan_data.is_some_and(contains_eoi) {
+    if !layout.scan_data.is_some_and(reaches_eoi) {
         return Err(corrupt());
     }
 
@@ -154,11 +159,13 @@ fn warning_is_benign(warning: Option<&str>) -> bool {
     })
 }
 
-/// An EOI marker (`FF D9`) after the first scan header. Entropy-coded data
-/// stuffs every `FF` as `FF 00`, so the pair only appears as a real marker;
-/// thumbnails inside APPn segments are skipped because the scan starts later.
-fn contains_eoi(scan_data: &[u8]) -> bool {
-    scan_data.windows(2).any(|pair| pair == [0xFF, MARKER_EOI])
+/// Whether libjpeg's marker reader, started right after the first scan header,
+/// reaches an EOI. Scan data and junk are skipped up to the next marker, and every
+/// segment with a length (DHT, SOS, COM, APPn, ...) is skipped whole, so `FF D9`
+/// bytes inside a segment payload are not an EOI. A segment that runs past the
+/// data means the file is truncated.
+fn reaches_eoi(scan_data: &[u8]) -> bool {
+    segments(scan_data).any(|segment| segment.marker == MARKER_EOI)
 }
 
 /// Structure read from the marker segments in front of the first scan.
@@ -173,18 +180,24 @@ struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
-    /// Walk the marker segments up to the first SOS. Never fails: a malformed
-    /// file yields whatever was found before the damage, and libjpeg judges it.
+    /// Walk the marker segments up to the first SOS the way libjpeg does, so
+    /// stray bytes between segments are skipped. Never fails: a malformed file
+    /// yields whatever was found before the damage, and libjpeg judges it.
     fn parse(bytes: &'a [u8]) -> Self {
         let mut layout = Self::default();
-        let Some(mut rest) = bytes.strip_prefix(&SOI) else {
+        let Some(after_soi) = bytes.strip_prefix(&SOI) else {
             return layout;
         };
-        while let Some((marker, payload, next)) = next_segment(rest) {
+        for Segment {
+            marker,
+            payload,
+            rest,
+        } in segments(after_soi)
+        {
             match marker {
                 MARKER_EOI => break,
                 MARKER_SOS => {
-                    layout.scan_data = Some(next);
+                    layout.scan_data = Some(rest);
                     break;
                 }
                 MARKER_APP1 if layout.exif.is_none() => {
@@ -196,7 +209,6 @@ impl<'a> Layout<'a> {
                 }
                 _ => {}
             }
-            rest = next;
         }
         layout
     }
@@ -218,24 +230,71 @@ fn frame_size(payload: &[u8]) -> Option<(u32, u32)> {
     ))
 }
 
-/// Next marker segment: `(marker, payload, bytes after the segment)`. Fill
-/// bytes before the marker are skipped; standalone markers (TEM, RSTn) have an
-/// empty payload. `None` when the data ends or is not marker-framed.
-fn next_segment(rest: &[u8]) -> Option<(u8, &[u8], &[u8])> {
-    let after_ff = rest.strip_prefix(&[0xFF])?;
-    let fill = after_ff.iter().take_while(|&&b| b == 0xFF).count();
-    let (&marker, after_marker) = after_ff[fill..].split_first()?;
-    if marker == MARKER_EOI || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
-        return Some((marker, &[], after_marker));
+/// One marker segment as libjpeg's marker reader sees it.
+#[derive(Debug, Clone, Copy)]
+struct Segment<'a> {
+    marker: u8,
+    /// Bytes after the length field; empty for a marker without one.
+    payload: &'a [u8],
+    /// Everything after the segment.
+    rest: &'a [u8],
+}
+
+/// The segments libjpeg reads from `bytes` on. Ends with the data, or at a
+/// segment whose length runs past it. Each step consumes at least two bytes.
+fn segments(bytes: &[u8]) -> impl Iterator<Item = Segment<'_>> {
+    std::iter::successors(next_segment(bytes), |segment| next_segment(segment.rest))
+}
+
+/// The next segment after any junk. Its length field counts itself, and libjpeg
+/// skips nothing past the field when the value is under 2 (`skip_variable`).
+fn next_segment(bytes: &[u8]) -> Option<Segment<'_>> {
+    let (marker, after_marker) = next_marker(bytes)?;
+    if has_no_length(marker) {
+        return Some(Segment {
+            marker,
+            payload: &[],
+            rest: after_marker,
+        });
     }
-    let (len_bytes, body) = after_marker.split_first_chunk::<2>()?;
-    let payload_len = usize::from(u16::from_be_bytes(*len_bytes)).checked_sub(2)?;
-    let (payload, next) = body.split_at_checked(payload_len)?;
-    Some((marker, payload, next))
+    let (length, body) = after_marker.split_first_chunk::<2>()?;
+    let payload_len = usize::from(u16::from_be_bytes(*length)).saturating_sub(2);
+    let (payload, rest) = body.split_at_checked(payload_len)?;
+    Some(Segment {
+        marker,
+        payload,
+        rest,
+    })
+}
+
+/// libjpeg's `next_marker`: skip bytes up to an `FF`, swallow fill `FF`s, and
+/// read `FF 00` as a stuffed data byte, not a marker. The entropy decoder ends a
+/// scan on the same rule, so this also skips scan data. Returns the marker code
+/// and the bytes after it, `None` when the data ends first.
+fn next_marker(bytes: &[u8]) -> Option<(u8, &[u8])> {
+    let mut rest = bytes;
+    loop {
+        let (_, from_ff) = rest.split_at(rest.iter().position(|&byte| byte == 0xFF)?);
+        let (_, from_code) = from_ff.split_at(from_ff.iter().position(|&byte| byte != 0xFF)?);
+        let (&code, after_code) = from_code.split_first()?;
+        if code != STUFFED_ZERO {
+            return Some((code, after_code));
+        }
+        rest = after_code;
+    }
+}
+
+/// Markers libjpeg reads without a length field: RST0-7, SOI, EOI, and every
+/// code below SOF0. TEM (01) is one; for the reserved codes libjpeg either stops
+/// with an error or, at a restart boundary, resyncs past the bare marker.
+fn has_no_length(marker: u8) -> bool {
+    marker < MARKER_SOF0 || (MARKER_RST0..=MARKER_EOI).contains(&marker)
 }
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -269,12 +328,92 @@ mod tests {
     }
 
     #[test]
-    fn eoi_is_found_only_as_a_real_marker_pair() {
-        assert!(contains_eoi(&[0x12, 0xFF, 0xD9]));
-        assert!(contains_eoi(&[0xFF, 0xD9, 0xAA]));
-        assert!(!contains_eoi(&[0x12, 0xFF, 0x00, 0xD9]));
-        assert!(!contains_eoi(&[0xFF]));
-        assert!(!contains_eoi(&[]));
+    fn eoi_counts_only_where_libjpegs_marker_reader_lands() {
+        // Scan data, a stuffed FF, a restart marker, junk, fill FFs, then EOI.
+        assert!(reaches_eoi(&[
+            0x12, 0xFF, 0x00, 0xFF, 0xD3, 0x34, 0xFF, 0xFF, 0xD9
+        ]));
+        // A later DHT segment, junk after it, then EOI.
+        assert!(reaches_eoi(&[
+            0xFF, 0xC4, 0x00, 0x03, 0xAA, 0x01, 0x02, 0xFF, 0xD9
+        ]));
+        // FF D9 inside a COM payload is payload; a real EOI after the COM counts.
+        let com = [0xFF, 0xFE, 0x00, 0x06, 0xFF, 0xD9, 0xFF, 0xD9];
+        assert!(!reaches_eoi(&com));
+        assert!(reaches_eoi(&[&com[..], &[0xFF, 0xD9]].concat()));
+        // A stuffed FF followed by D9 is two data bytes.
+        assert!(!reaches_eoi(&[0x12, 0xFF, 0x00, 0xD9]));
+        // A segment that runs past the data is a truncation, FF D9 inside or not.
+        assert!(!reaches_eoi(&[0xFF, 0xDA, 0x00, 0x20, 0xFF, 0xD9]));
+        // A length under 2 skips only the length field, as libjpeg's skip_variable.
+        assert!(reaches_eoi(&[0xFF, 0xFE, 0x00, 0x01, 0xFF, 0xD9]));
+        // A reserved code and TEM carry no length field.
+        assert!(reaches_eoi(&[0xFF, 0x05, 0xFF, 0x01, 0xFF, 0xD9]));
+        assert!(!reaches_eoi(&[0xFF, 0xFF]));
+        assert!(!reaches_eoi(&[]));
+    }
+
+    #[test]
+    fn layout_skips_junk_fill_and_stuffed_zeros_between_header_segments() {
+        let jpg = [
+            &SOI[..],
+            &[0xFF, 0xE0, 0x00, 0x06, 1, 2, 3, 4],
+            // Junk, then FF 00, which is not a marker.
+            &[0x00, 0x01, 0x02, 0xFF, 0x00],
+            // SOF0 behind a fill FF: height 0x0102, width 0x0304.
+            &[
+                0xFF, 0xFF, 0xC0, 0x00, 0x0B, 8, 0x01, 0x02, 0x03, 0x04, 1, 1, 0x11, 0,
+            ],
+            // Junk in front of the SOS.
+            &[0x00, 0x07],
+            &[0xFF, 0xDA, 0x00, 0x04, 0, 0],
+            &[0xAA, 0xFF, 0xD9],
+        ]
+        .concat();
+        let layout = Layout::parse(&jpg);
+        assert_eq!(layout.size, Some((0x0304, 0x0102)));
+        assert_eq!(layout.scan_data, Some(&[0xAA, 0xFF, 0xD9][..]));
+    }
+
+    /// `bytes` as scan data: every `FF` stuffed as `FF 00`, so no marker inside.
+    fn stuffed(bytes: &[u8]) -> Vec<u8> {
+        bytes
+            .iter()
+            .flat_map(|&byte| match byte {
+                0xFF => vec![0xFF, STUFFED_ZERO],
+                other => vec![other],
+            })
+            .collect()
+    }
+
+    proptest! {
+        #[test]
+        fn eoi_bytes_inside_a_segment_payload_never_end_the_walk(
+            scan in proptest::collection::vec(any::<u8>(), 0..256),
+            head in proptest::collection::vec(any::<u8>(), 0..256),
+            tail in proptest::collection::vec(any::<u8>(), 0..256),
+            marker in proptest::sample::select(vec![0xC4u8, 0xDA, 0xDB, 0xE1, 0xFE]),
+        ) {
+            let payload = [&head[..], &[0xFF, MARKER_EOI], &tail].concat();
+            let length = u16::try_from(payload.len() + 2).expect("payload under 64 KiB");
+            let cut = [&stuffed(&scan)[..], &[0xFF, marker], &length.to_be_bytes(), &payload].concat();
+            prop_assert!(!reaches_eoi(&cut));
+            prop_assert!(reaches_eoi(&[&cut[..], &[0xFF, MARKER_EOI]].concat()));
+        }
+
+        #[test]
+        fn marker_walk_ends_on_any_bytes_and_never_invents_an_eoi(
+            bytes in proptest::collection::vec(any::<u8>(), 0..4096),
+        ) {
+            if reaches_eoi(&bytes) {
+                prop_assert!(bytes.windows(2).any(|pair| pair == [0xFF, MARKER_EOI]));
+            }
+            let jpg = [&SOI[..], &bytes].concat();
+            if let Some(scan) = Layout::parse(&jpg).scan_data {
+                // SOI, SOS marker and length precede the scan data.
+                prop_assert!(jpg.ends_with(scan) && scan.len() + 6 <= jpg.len());
+            }
+        }
     }
 
     #[test]

@@ -293,28 +293,50 @@ fn corpus_image(name: &str) -> Vec<u8> {
     fs::read(crate_root().join("../../tests/images").join(name)).expect("read corpus image")
 }
 
-/// Offset of the first byte after the first SOS segment header.
-fn jpeg_scan_start(jpg: &[u8]) -> usize {
+/// Offset of the first SOS marker, walking segments that follow each other
+/// directly (true of the undamaged corpus files).
+fn jpeg_sos_offset(jpg: &[u8]) -> usize {
     let mut pos = 2;
     loop {
         assert_eq!(jpg[pos], 0xFF, "marker at {pos}");
-        let marker = jpg[pos + 1];
-        let len = usize::from(u16::from_be_bytes([jpg[pos + 2], jpg[pos + 3]]));
-        pos += 2 + len;
-        if marker == 0xDA {
+        if jpg[pos + 1] == 0xDA {
             return pos;
         }
+        pos += 2 + usize::from(u16::from_be_bytes([jpg[pos + 2], jpg[pos + 3]]));
     }
 }
 
-/// Deterministic damage applied to a baseline JPEG. The same rules, written in
+/// Offset of the first byte after the first SOS segment header.
+fn jpeg_scan_start(jpg: &[u8]) -> usize {
+    let sos = jpeg_sos_offset(jpg);
+    sos + 2 + usize::from(u16::from_be_bytes([jpg[sos + 2], jpg[sos + 3]]))
+}
+
+/// Offset of the first DHT or SOS marker after the first scan header: where the
+/// first scan of a progressive file ends.
+fn jpeg_first_scan_end(jpg: &[u8]) -> usize {
+    let start = jpeg_scan_start(jpg);
+    start
+        + jpg[start..]
+            .windows(2)
+            .position(|pair| pair == [0xFF, 0xC4] || pair == [0xFF, 0xDA])
+            .expect("a progressive JPEG has a marker after its first scan")
+}
+
+/// A COM segment whose 6-byte payload holds two `FF D9` pairs.
+const COM_HIDING_EOI: [u8; 10] = [0xFF, 0xFE, 0x00, 0x08, 0xFF, 0xD9, 0xFF, 0xD9, 0x00, 0x00];
+
+/// Deterministic damage applied to a corpus JPEG. The same rules, written in
 /// Python, produced the Pillow ground truth in `PILLOW_ACCEPTS`/`PILLOW_REJECTS`/
-/// `STRICTER_THAN_PILLOW` (generator: Pillow 13.0.0, libjpeg-turbo 3.2.0, in the
-/// `argus-oracle` image, `--network none`, repo mounted read-only, input
-/// `tests/images/1.jpg`). `a+b` applies `a`, then `b` to its result.
+/// `STRICTER_THAN_PILLOW` (input `tests/images/1.jpg`) and the `PROGRESSIVE_*`
+/// tables (input `tests/images/2.jpg`); generator: Pillow 13.0.0, libjpeg-turbo
+/// 3.2.0, in the `argus-oracle` image, `--network none`, repo mounted read-only.
+/// `a+b` applies `a`, then `b` to its result.
 ///
 /// ```python
 /// start = <offset after the first SOS segment>; span = len(data) - 2 - start
+/// sos = <offset of the first SOS marker>
+/// end = min(data.find(m, start) for m in (b"\xff\xc4", b"\xff\xda") if found)
 /// flipN:      x = N; repeat 3 times:
 ///               x = (x * 1664525 + 1013904223) & 0xFFFFFFFF
 ///               data[start + ((x >> 8) % span)] = x >> 24
@@ -323,6 +345,11 @@ fn jpeg_scan_start(jpg: &[u8]) -> usize {
 /// trailing:   data + b"\xa5" * 64
 /// rst:        data[:start + span // 10] + b"\xff\xd5" + data[start + span // 10:]
 /// trunc_half: data[:len // 2]    trunc10: data[:-10]    trunc_eoi: data[:-2]
+/// junk_app0:  app0_end = 4 + u16be(data[4:6]); data[:app0_end] + b"\x00\x01\x02" + data[app0_end:]
+/// junk_sos:   data[:sos] + b"\x00\x07" + data[sos:]
+/// scan1_rst:  mid = (start + end) // 2; data[:mid] + b"\xff\xd5" + data[mid:]
+/// scan1_com:  data[:end] + b"\xff\xfe\x00\x08\xff\xd9\xff\xd9\x00\x00"
+/// eoi:        data + b"\xff\xd9"
 /// truth:      sha256(ImageOps.exif_transpose(Image.open(BytesIO(b))).convert("RGB").tobytes())
 /// ```
 fn damaged_variant(data: &[u8], name: &str) -> Vec<u8> {
@@ -330,7 +357,29 @@ fn damaged_variant(data: &[u8], name: &str) -> Vec<u8> {
         .fold(data.to_vec(), |current, step| damage_step(&current, step))
 }
 
+/// Damage that adds bytes to the marker structure rather than the scan data.
+fn structural_damage_step(data: &[u8], step: &str) -> Option<Vec<u8>> {
+    let insert = |at: usize, bytes: &[u8]| [&data[..at], bytes, &data[at..]].concat();
+    match step {
+        "junk_app0" => {
+            let app0_end = 4 + usize::from(u16::from_be_bytes([data[4], data[5]]));
+            Some(insert(app0_end, &[0x00, 0x01, 0x02]))
+        }
+        "junk_sos" => Some(insert(jpeg_sos_offset(data), &[0x00, 0x07])),
+        "scan1_rst" => {
+            let mid = (jpeg_scan_start(data) + jpeg_first_scan_end(data)) / 2;
+            Some(insert(mid, &[0xFF, 0xD5]))
+        }
+        "scan1_com" => Some([&data[..jpeg_first_scan_end(data)], &COM_HIDING_EOI[..]].concat()),
+        "eoi" => Some([data, &[0xFF, 0xD9][..]].concat()),
+        _ => None,
+    }
+}
+
 fn damage_step(data: &[u8], step: &str) -> Vec<u8> {
+    if let Some(damaged) = structural_damage_step(data, step) {
+        return damaged;
+    }
     let start = jpeg_scan_start(data);
     let span = data.len() - 2 - start;
     if let Some(seed) = step.strip_prefix("flip") {
@@ -407,6 +456,16 @@ const PILLOW_ACCEPTS: &[(&str, &str)] = &[
         "trailing",
         "15fd0b35e2a09decf4d3ec7ffbc71bb05150c936d6e136ed57dc0629a25fa0ff",
     ),
+    // Stray bytes between header segments: libjpeg skips them like any junk in
+    // front of a marker (one benign warning), so the pixels are the original's.
+    (
+        "junk_app0",
+        "15fd0b35e2a09decf4d3ec7ffbc71bb05150c936d6e136ed57dc0629a25fa0ff",
+    ),
+    (
+        "junk_sos",
+        "15fd0b35e2a09decf4d3ec7ffbc71bb05150c936d6e136ed57dc0629a25fa0ff",
+    ),
 ];
 
 /// Variants Pillow raises on: flip4 ("broken data stream", a fatal libjpeg error
@@ -458,20 +517,50 @@ const STRICTER_THAN_PILLOW: &[(&str, &str)] = &[
     ),
 ];
 
+/// Variants of the progressive 2.jpg (735x1030, 10 scans) cut right after the
+/// first scan, where a COM segment carrying `FF D9` bytes is appended. Those bytes
+/// are segment payload, not an EOI. `scan1_rst` first puts a stray RST in the
+/// middle of that scan: libjpeg warns there, so TurboJPEG's later "Premature end
+/// of JPEG file" warning is hidden and only a marker walk sees the truncation.
+/// Pillow raises "image file is truncated" on both cut files.
+const PROGRESSIVE_PILLOW_REJECTS: &[&str] = &["scan1_com", "scan1_rst+scan1_com"];
+
+/// The same cut files with a real EOI after the COM, which Pillow decodes.
+const PROGRESSIVE_PILLOW_ACCEPTS: &[(&str, &str)] = &[
+    (
+        "scan1_com+eoi",
+        "76a95973555b4fd8ad2aaf21e0a4c03a892b1d3de41c19ea1c7bd9f0792d31ff",
+    ),
+    (
+        "scan1_rst+scan1_com+eoi",
+        "99e140a85667320c13f4dd731c56a28dea8bb6651a9b8d6a29abeee8d69af8d3",
+    ),
+];
+
+/// Decode variant `name` of `data` and compare it with Pillow's size and RGB sha256.
+fn assert_decodes_to_pillow_pixels(data: &[u8], name: &str, size: (u32, u32), pillow_sha: &str) {
+    let bytes = damaged_variant(data, name);
+    assert_ne!(bytes, data, "{name} must actually damage the file");
+    let img = decode_image(&bytes, Some("image/jpeg"))
+        .unwrap_or_else(|err| panic!("{name}: Pillow accepts, got {}", err.message()));
+    assert_eq!(img.dimensions(), size, "{name}");
+    assert_eq!(rgb_stats(&img).1, pillow_sha, "{name} differs from Pillow");
+}
+
+/// Variant `name` of `data` must fail with the standard corrupt-upload message.
+fn assert_rejected_as_corrupt(data: &[u8], name: &str, why: &str) {
+    let result = decode_image(&damaged_variant(data, name), Some("image/jpeg"));
+    let Err(err) = result else {
+        panic!("{name}: {why}, but it decoded");
+    };
+    assert_eq!(err.message(), CORRUPT_UPLOAD_MESSAGE, "{name}");
+}
+
 #[test]
 fn damaged_jpegs_pillow_accepts_decode_to_pillows_exact_pixels() {
     let data = corpus_image("1.jpg");
-    for &(name, expected_sha) in PILLOW_ACCEPTS {
-        let bytes = damaged_variant(&data, name);
-        assert_ne!(bytes, data, "{name} must actually damage the file");
-        let img = decode_image(&bytes, Some("image/jpeg"))
-            .unwrap_or_else(|err| panic!("{name}: Pillow accepts, got {}", err.message()));
-        assert_eq!(img.dimensions(), (800, 800), "{name}");
-        assert_eq!(
-            rgb_stats(&img).1,
-            expected_sha,
-            "{name} differs from Pillow"
-        );
+    for &(name, pillow_sha) in PILLOW_ACCEPTS {
+        assert_decodes_to_pillow_pixels(&data, name, (800, 800), pillow_sha);
     }
 }
 
@@ -479,11 +568,7 @@ fn damaged_jpegs_pillow_accepts_decode_to_pillows_exact_pixels() {
 fn damaged_jpegs_pillow_rejects_are_rejected_with_the_standard_message() {
     let data = corpus_image("1.jpg");
     for &name in PILLOW_REJECTS {
-        let result = decode_image(&damaged_variant(&data, name), Some("image/jpeg"));
-        let Err(err) = result else {
-            panic!("{name}: Pillow raises on this file, but it decoded");
-        };
-        assert_eq!(err.message(), CORRUPT_UPLOAD_MESSAGE, "{name}");
+        assert_rejected_as_corrupt(&data, name, "Pillow raises on this file");
     }
 }
 
@@ -491,11 +576,18 @@ fn damaged_jpegs_pillow_rejects_are_rejected_with_the_standard_message() {
 fn jpegs_without_an_eoi_are_rejected_even_where_pillow_tolerates_them() {
     let data = corpus_image("1.jpg");
     for &(name, _pillow_sha) in STRICTER_THAN_PILLOW {
-        let result = decode_image(&damaged_variant(&data, name), Some("image/jpeg"));
-        let Err(err) = result else {
-            panic!("{name}: a JPEG without its EOI must be rejected");
-        };
-        assert_eq!(err.message(), CORRUPT_UPLOAD_MESSAGE, "{name}");
+        assert_rejected_as_corrupt(&data, name, "a JPEG without its EOI must be rejected");
+    }
+}
+
+#[test]
+fn eoi_bytes_inside_a_segment_do_not_end_a_truncated_progressive_jpeg() {
+    let data = corpus_image("2.jpg");
+    for &name in PROGRESSIVE_PILLOW_REJECTS {
+        assert_rejected_as_corrupt(&data, name, "Pillow raises \"image file is truncated\"");
+    }
+    for &(name, pillow_sha) in PROGRESSIVE_PILLOW_ACCEPTS {
+        assert_decodes_to_pillow_pixels(&data, name, (735, 1030), pillow_sha);
     }
 }
 
