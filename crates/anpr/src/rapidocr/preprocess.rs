@@ -10,10 +10,49 @@ use super::error::RapidOcrError;
 use super::geometry::Quad;
 use crate::imgops::resize_linear_rgb;
 
-/// `int(round(v / 32) * 32)` with Python's round-half-even.
+/// Largest pixel count (`batch * width * height`) one RapidOCR stage may
+/// allocate: the `preprocess_img` resize, the vertical padding, the det resize
+/// and its f32 tensor, a perspective crop, a rec batch tensor.
+///
+/// Derivation: `preprocess_img` caps the long side at `max_side_len` (2000),
+/// so the largest legit work image is 2000 x 2000 = 4,000,000 px, which det
+/// (`limit_type` min, `limit_side_len` 736) does not upscale. Wide images at
+/// normal aspects stay below it (2000 x 30 pads to 2000 x 500, det input
+/// 2944 x 736 = 2,166,784 px). Twice that for headroom: 8,000,000 px, i.e.
+/// 24 MB as RGB8 and 96 MB as the f32 det tensor. The largest stage over the
+/// 127 golden inputs is 1984 x 1120 = 2,222,080 px.
+///
+/// Deliberate deviation from RapidOCR, which allocates whatever these sizes
+/// come to: `increase_min_side` does not re-apply the max-side cap, so a
+/// 2000 x 1 upload becomes 60000 x 32, pads to 60000 x 15000 (~2.7 GB) and
+/// needs a ~10.8 GB det tensor; a 1 x 2000 upload needs a 736 x 1,380,000 det
+/// input. That aborts a 4 GB Pi. Here the stage fails with `InvalidShape`
+/// before allocating, and the request yields no tokens.
+pub const MAX_STAGE_PIXELS: u64 = 8_000_000;
+
+/// `(width, height)` as `u32` when `batch * width * height` (checked `u64`
+/// math) is within [`MAX_STAGE_PIXELS`], else `InvalidShape`. Call it before
+/// allocating a stage's image or tensor.
+pub fn checked_dims(
+    stage: &str,
+    width: u64,
+    height: u64,
+    batch: u64,
+) -> Result<(u32, u32), RapidOcrError> {
+    let pixels = width.checked_mul(height).and_then(|p| p.checked_mul(batch));
+    match (pixels, u32::try_from(width), u32::try_from(height)) {
+        (Some(p), Ok(w), Ok(h)) if p <= MAX_STAGE_PIXELS => Ok((w, h)),
+        _ => Err(RapidOcrError::InvalidShape(format!(
+            "{stage} target {batch}x{width}x{height} exceeds the {MAX_STAGE_PIXELS}-pixel budget"
+        ))),
+    }
+}
+
+/// `int(round(v / 32) * 32)` with Python's round-half-even, in `u64` so huge
+/// targets saturate instead of overflowing before [`checked_dims`] sees them.
 #[must_use]
-pub fn round_to_32(v: u32) -> u32 {
-    ((f64::from(v) / 32.0).round_ties_even() as u32) * 32
+pub fn round_to_32(v: u64) -> u64 {
+    ((v as f64 / 32.0).round_ties_even() as u64).saturating_mul(32)
 }
 
 /// Image after `preprocess_img` plus the `ratio_h` / `ratio_w` that map it back.
@@ -27,13 +66,14 @@ pub struct Scaled {
 /// to multiples of 32, linear resize.
 fn resize_by(img: &RgbImage, ratio: f64) -> Result<Scaled, RapidOcrError> {
     let (w, h) = img.dimensions();
-    let rh = round_to_32((f64::from(h) * ratio) as u32);
-    let rw = round_to_32((f64::from(w) * ratio) as u32);
+    let rh = round_to_32((f64::from(h) * ratio) as u64);
+    let rw = round_to_32((f64::from(w) * ratio) as u64);
     if rw == 0 || rh == 0 {
         return Err(RapidOcrError::InvalidShape(format!(
             "resize target {rw}x{rh} is empty"
         )));
     }
+    let (rw, rh) = checked_dims("preprocess resize", rw, rh, 1)?;
     Ok(Scaled {
         img: resize_linear_rgb(img, rw, rh)?,
         ratio_h: f64::from(h) / f64::from(rh),
@@ -64,20 +104,27 @@ pub fn preprocess_img(img: &RgbImage, cfg: &GlobalConfig) -> Result<Scaled, Rapi
 }
 
 /// `apply_vertical_padding`: letterbox short or very wide images with black
-/// rows top and bottom. Returns the padded image and the top padding.
-#[must_use]
-pub fn apply_vertical_padding(img: &RgbImage, cfg: &GlobalConfig) -> (RgbImage, u32) {
+/// rows top and bottom. Returns the padded image and the top padding, or
+/// `InvalidShape` when the padded image would exceed [`MAX_STAGE_PIXELS`].
+pub fn apply_vertical_padding(
+    img: &RgbImage,
+    cfg: &GlobalConfig,
+) -> Result<(RgbImage, u32), RapidOcrError> {
     let (w, h) = img.dimensions();
     let ratio = cfg.width_height_ratio;
     let wide = ratio != -1.0 && f64::from(w) / f64::from(h) > ratio;
     if h > cfg.min_height && !wide {
-        return (img.clone(), 0);
+        return Ok((img.clone(), 0));
     }
-    let new_h = ((f64::from(w) / ratio) as i64).max(i64::from(cfg.min_height)) * 2;
-    let pad = ((new_h - i64::from(h)).abs() / 2) as u32;
-    let mut padded = RgbImage::new(w, h + 2 * pad);
+    let new_h = ((f64::from(w) / ratio) as i64)
+        .max(i64::from(cfg.min_height))
+        .saturating_mul(2);
+    let pad = (new_h - i64::from(h)).unsigned_abs() / 2;
+    let (_, padded_h) = checked_dims("vertical padding", w.into(), u64::from(h) + 2 * pad, 1)?;
+    let pad = (padded_h - h) / 2;
+    let mut padded = RgbImage::new(w, padded_h);
     imageops::replace(&mut padded, img, 0, i64::from(pad));
-    (padded, pad)
+    Ok((padded, pad))
 }
 
 /// `map_boxes_to_original`: undo the padding then the resize (in `f32`, as

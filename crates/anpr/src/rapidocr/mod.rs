@@ -113,14 +113,14 @@ impl RapidOcrEngine {
         let global = &self.config.global;
         let scaled = preprocess::preprocess_img(img, global)?;
         let (work, pad_top) = if global.use_vertical_padding {
-            preprocess::apply_vertical_padding(&scaled.img, global)
+            preprocess::apply_vertical_padding(&scaled.img, global)?
         } else {
             (scaled.img.clone(), 0)
         };
         let mut boxes = Vec::new();
         let mut crops = Vec::new();
         for quad in self.detect(&work)? {
-            if let Some(crop) = warp::get_rotate_crop_image(&work, &quad) {
+            if let Some(crop) = warp::get_rotate_crop_image(&work, &quad)? {
                 boxes.push(quad);
                 crops.push(crop);
             }
@@ -261,5 +261,53 @@ pub fn warm_up_rapidocr() -> bool {
             tracing::error!("RapidOCR warmup failed: {err}");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::path::Path;
+
+    use super::*;
+    use crate::models::load_verified_in;
+
+    const MODELS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models");
+
+    fn engine() -> RapidOcrEngine {
+        let load = |name| Mutex::new(load_verified_in(Path::new(MODELS_DIR), name).expect(name));
+        RapidOcrEngine {
+            det: load("rapidocr_det"),
+            cls: load("rapidocr_cls"),
+            rec: load("rapidocr_rec"),
+            chars: load_verified_chars().expect("verified rec chars"),
+            config: RapidOcrConfig::default(),
+        }
+    }
+
+    #[test]
+    fn session_locks_stay_usable_after_a_panic_while_held() {
+        let engine = engine();
+        for (name, lock) in [
+            ("det", &engine.det),
+            ("cls", &engine.cls),
+            ("rec", &engine.rec),
+        ] {
+            let held = catch_unwind(AssertUnwindSafe(|| {
+                let _session = lock.lock();
+                panic!("simulated panic while holding the {name} session lock");
+            }));
+            assert!(held.is_err(), "{name}: the closure must panic");
+            assert!(lock.try_lock().is_some(), "{name}: lock still held");
+        }
+        // Each session still runs: det via warm-up, cls and rec on a grey strip.
+        assert!(engine.warm_up(), "det session after the panic");
+        let mut crops = vec![RgbImage::from_pixel(160, 48, Rgb([128, 128, 128]))];
+        cls::classify_and_rotate(&engine.cls, &mut crops, &engine.config.cls)
+            .expect("cls session after the panic");
+        let recognized =
+            rec::recognize_crops(&engine.rec, &crops, &engine.chars, &engine.config.rec)
+                .expect("rec session after the panic");
+        assert_eq!(recognized.len(), 1);
     }
 }

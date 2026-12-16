@@ -11,7 +11,7 @@ use super::config::{DetConfig, LimitType};
 use super::error::RapidOcrError;
 use super::geometry::{Point2, Quad, area_and_perimeter, mini_box, order_points_clockwise};
 use super::mask::fill_poly;
-use super::preprocess::round_to_32;
+use super::preprocess::{checked_dims, round_to_32};
 use crate::imgops::resize_linear_rgb;
 
 const BOX_SORT_Y_THRESHOLD: f64 = 10.0;
@@ -31,18 +31,20 @@ fn det_ratio(w: u32, h: u32, cfg: &DetConfig) -> f64 {
 
 /// `DetPreProcess`: resize to multiples of 32 and normalize into an NCHW
 /// tensor. Returns `None` when the target size is empty (RapidOCR then
-/// reports no detections).
+/// reports no detections), `InvalidShape` when it exceeds
+/// [`MAX_STAGE_PIXELS`](super::preprocess::MAX_STAGE_PIXELS).
 pub fn det_preprocess(
     img: &RgbImage,
     cfg: &DetConfig,
 ) -> Result<Option<Array4<f32>>, RapidOcrError> {
     let (w, h) = img.dimensions();
     let ratio = det_ratio(w, h, cfg);
-    let rh = round_to_32((f64::from(h) * ratio) as u32);
-    let rw = round_to_32((f64::from(w) * ratio) as u32);
+    let rh = round_to_32((f64::from(h) * ratio) as u64);
+    let rw = round_to_32((f64::from(w) * ratio) as u64);
     if rw == 0 || rh == 0 {
         return Ok(None);
     }
+    let (rw, rh) = checked_dims("det resize", rw, rh, 1)?;
     let resized = resize_linear_rgb(img, rw, rh)?;
     let mut tensor = Array4::<f32>::zeros((1, 3, rh as usize, rw as usize));
     let scale = (1.0_f64 / 255.0) as f32;

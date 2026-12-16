@@ -8,12 +8,18 @@ use parking_lot::Mutex;
 use super::chars::ctc_greedy_decode;
 use super::config::RecConfig;
 use super::error::RapidOcrError;
-use super::preprocess::{resize_norm_into, sort_indices_by_aspect};
+use super::preprocess::{checked_dims, resize_norm_into, sort_indices_by_aspect};
 
 const REC_INPUT_NAME: &str = "x";
 const REC_OUTPUT_NAME: &str = "fetch_name_0";
 
-fn batch_target_width(crops: &[RgbImage], chunk: &[usize], cfg: &RecConfig) -> u32 {
+/// Batch tensor width, `InvalidShape` when the batch tensor would exceed
+/// [`MAX_STAGE_PIXELS`](super::preprocess::MAX_STAGE_PIXELS).
+fn batch_target_width(
+    crops: &[RgbImage],
+    chunk: &[usize],
+    cfg: &RecConfig,
+) -> Result<u32, RapidOcrError> {
     let max_wh = chunk
         .iter()
         .map(|&i| f64::from(crops[i].width()) / f64::from(crops[i].height()))
@@ -21,7 +27,9 @@ fn batch_target_width(crops: &[RgbImage], chunk: &[usize], cfg: &RecConfig) -> u
             f64::from(cfg.img_width) / f64::from(cfg.img_height),
             f64::max,
         );
-    (f64::from(cfg.img_height) * max_wh) as u32
+    let width = (f64::from(cfg.img_height) * max_wh) as u64;
+    let batch = chunk.len() as u64;
+    Ok(checked_dims("rec batch", width, cfg.img_height.into(), batch)?.0)
 }
 
 /// Recognize cropped text regions in aspect-sorted batches using CTC greedy decoding.
@@ -38,7 +46,7 @@ pub fn recognize_crops(
     let mut results = vec![(String::new(), 0.0_f64); crops.len()];
     let batch_size = cfg.batch_num.max(1);
     for chunk in indices.chunks(batch_size) {
-        let batch_w = batch_target_width(crops, chunk, cfg);
+        let batch_w = batch_target_width(crops, chunk, cfg)?;
         let mut tensor =
             Array4::<f32>::zeros((chunk.len(), 3, cfg.img_height as usize, batch_w as usize));
         for (b, &idx) in chunk.iter().enumerate() {
