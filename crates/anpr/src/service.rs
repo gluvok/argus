@@ -8,7 +8,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -109,14 +109,15 @@ impl AnprService {
 }
 
 /// Runs on a blocking thread. `permit` lives exactly as long as this job,
-/// including during a panic unwind.
+/// including during a panic unwind. Like `recognition.py`, decode happens
+/// first and the cascade clock starts after it, so `execution_time_ms`
+/// excludes decode.
 fn run_job(
     pipeline: &Pipeline,
     upload: Upload,
     permit: OwnedSemaphorePermit,
 ) -> Result<RecognitionResponse, RecognizeError> {
     let _slot = permit;
-    let start = Instant::now();
     let Upload {
         bytes,
         content_type,
@@ -128,7 +129,7 @@ fn run_job(
         .as_deref()
         .filter(|name| !name.is_empty())
         .unwrap_or(DEFAULT_FILENAME);
-    Ok(pipeline.recognize_since(&image, name, start)?)
+    Ok(pipeline.recognize_named(&image, name)?)
 }
 
 /// Outcome of the startup warm-up (`core/lifespan.py`).

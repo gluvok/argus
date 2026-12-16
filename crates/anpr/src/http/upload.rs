@@ -1,11 +1,17 @@
-//! Bounded multipart reading for `/recognize`: only the `file` part is kept;
-//! other parts are discarded under a part-count and part-size cap.
+//! Bounded form reading for `/recognize`: only the `file` part is kept;
+//! other parts are discarded under a part-count and part-size cap. A
+//! urlencoded body can only carry text, so its `file` value is reported the
+//! way FastAPI reports a text `file` part.
 
+use axum::Form;
 use axum::extract::multipart::{Field, Multipart, MultipartError, MultipartRejection};
+use axum::extract::{FromRequest, Request};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 
-use super::{MAX_MULTIPART_FIELDS, MAX_TEXT_FIELD_BYTES, MAX_UPLOAD_BYTES};
+use super::{
+    MAX_ECHOED_CONTENT_TYPE_CHARS, MAX_MULTIPART_FIELDS, MAX_TEXT_FIELD_BYTES, MAX_UPLOAD_BYTES,
+};
 use crate::service::Upload;
 
 /// The only form field the endpoint reads (`File(...)` parameter name).
@@ -47,7 +53,7 @@ pub(crate) fn declared_length_exceeds_cap(headers: &HeaderMap) -> bool {
         .is_some_and(|length| length > MAX_UPLOAD_BYTES as u64)
 }
 
-fn is_form_data(headers: &HeaderMap) -> bool {
+fn has_media_type(headers: &HeaderMap, media_type: &str) -> bool {
     headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -55,18 +61,56 @@ fn is_form_data(headers: &HeaderMap) -> bool {
             value
                 .trim_start()
                 .to_ascii_lowercase()
-                .starts_with("multipart/form-data")
+                .starts_with(media_type)
         })
+}
+
+/// Read the `file` field from a multipart or urlencoded body (FastAPI reads
+/// both for a `File(...)` parameter); any other body has no `file` field.
+pub(crate) async fn read_request(request: Request) -> Result<Upload, UploadError> {
+    let headers = request.headers();
+    if has_media_type(headers, "application/x-www-form-urlencoded") {
+        return read_urlencoded(request).await;
+    }
+    let form_data = has_media_type(headers, "multipart/form-data");
+    read_multipart(Multipart::from_request(request, &()).await, form_data).await
+}
+
+/// Urlencoded values are always text: the last `file` value is reported as
+/// not a file, under the same field caps as multipart.
+async fn read_urlencoded(request: Request) -> Result<Upload, UploadError> {
+    let Form(pairs) = Form::<Vec<(String, String)>>::from_request(request, &())
+        .await
+        .map_err(|rejection| {
+            if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                UploadError::TooLarge
+            } else {
+                UploadError::Malformed(PARSE_ERROR)
+            }
+        })?;
+    if pairs.len() > MAX_MULTIPART_FIELDS {
+        return Err(UploadError::TooManyFields);
+    }
+    if pairs
+        .iter()
+        .any(|(_, value)| value.len() > MAX_TEXT_FIELD_BYTES)
+    {
+        return Err(UploadError::PartTooLarge);
+    }
+    match pairs.into_iter().rev().find(|(name, _)| name == FILE_FIELD) {
+        Some((_, value)) => Err(UploadError::NotAFile(value)),
+        None => Err(UploadError::Missing),
+    }
 }
 
 /// Read the parts in order. Like Starlette's form multi-dict read by FastAPI,
 /// the last `file` part wins.
-pub(crate) async fn read_upload(
+async fn read_multipart(
     multipart: Result<Multipart, MultipartRejection>,
-    headers: &HeaderMap,
+    form_data: bool,
 ) -> Result<Upload, UploadError> {
     let mut multipart = multipart.map_err(|_| {
-        if is_form_data(headers) {
+        if form_data {
             UploadError::Malformed(MISSING_BOUNDARY)
         } else {
             UploadError::Missing
@@ -106,7 +150,7 @@ async fn read_file(mut field: Field<'_>) -> Result<Upload, UploadError> {
     let content_type = field
         .headers()
         .get(CONTENT_TYPE)
-        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+        .map(|value| capped_content_type(value.as_bytes()));
     let filename = field.file_name().map(str::to_owned);
     let mut bytes = Vec::new();
     while let Some(chunk) = field.chunk().await.map_err(classify)? {
@@ -120,6 +164,20 @@ async fn read_file(mut field: Field<'_>) -> Result<Upload, UploadError> {
         content_type,
         filename,
     })
+}
+
+/// The declared part type is echoed in the "Unsupported content type" error,
+/// so only its first `MAX_ECHOED_CONTENT_TYPE_CHARS` chars are kept ("..."
+/// marks a cut). Parameters come after `;`, so a long one never changes the
+/// media type that is validated.
+fn capped_content_type(raw: &[u8]) -> String {
+    let text = String::from_utf8_lossy(raw);
+    if text.chars().count() <= MAX_ECHOED_CONTENT_TYPE_CHARS {
+        return text.into_owned();
+    }
+    let mut kept: String = text.chars().take(MAX_ECHOED_CONTENT_TYPE_CHARS).collect();
+    kept.push_str("...");
+    kept
 }
 
 async fn read_text(mut field: Field<'_>) -> Result<String, UploadError> {

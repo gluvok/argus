@@ -11,9 +11,7 @@ mod upload;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use axum::extract::multipart::{Multipart, MultipartRejection};
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::HeaderMap;
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -33,8 +31,10 @@ pub const DOCS_URL: &str = "/docs";
 pub const MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 /// Most multipart parts read from one request (the `file` part included).
 pub const MAX_MULTIPART_FIELDS: usize = 16;
-/// Largest non-file multipart part.
+/// Largest non-file multipart part (and urlencoded value).
 pub const MAX_TEXT_FIELD_BYTES: usize = 64 * 1024;
+/// Longest part `Content-Type` (in chars) kept, and so echoed in an error.
+pub const MAX_ECHOED_CONTENT_TYPE_CHARS: usize = 128;
 /// Response header carrying the request duration in ms (2 decimals).
 pub const PROCESS_TIME_HEADER: &str = "x-process-time-ms";
 
@@ -85,16 +85,12 @@ async fn health() -> Json<Health> {
 }
 
 /// `POST /recognize`: the declared length is checked before any body byte is
-/// read; the multipart stream is then capped by `DefaultBodyLimit`.
-async fn recognize(
-    State(service): State<AnprService>,
-    headers: HeaderMap,
-    multipart: Result<Multipart, MultipartRejection>,
-) -> Response {
-    if upload::declared_length_exceeds_cap(&headers) {
+/// read; the body stream is then capped by `DefaultBodyLimit`.
+async fn recognize(State(service): State<AnprService>, request: Request) -> Response {
+    if upload::declared_length_exceeds_cap(request.headers()) {
         return responses::payload_too_large();
     }
-    let upload = match upload::read_upload(multipart, &headers).await {
+    let upload = match upload::read_request(request).await {
         Ok(upload) => upload,
         Err(err) => return responses::upload_error(err),
     };

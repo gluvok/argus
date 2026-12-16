@@ -1400,7 +1400,7 @@ fn test_bind_address_is_loopback_port_8000() {
     assert!(!BIND_ADDR.ip().is_unspecified());
 }
 
-// --- Decode-inclusive timing (A9 review) ---------------------------------------------------
+// --- Timing excludes decode (Python route parity) -------------------------------------------
 
 /// A 2400x1600 gradient PNG: cheap to send, measurably slow to decode.
 fn slow_png() -> Vec<u8> {
@@ -1410,15 +1410,18 @@ fn slow_png() -> Vec<u8> {
     encode(&image, ImageFormat::Png)
 }
 
+/// `recognition.py` decodes first and hands the decoded image to
+/// `recognize_plate_image`, whose clock starts after that decode (loading an
+/// already-decoded image is a no-op), so `/recognize` reports cascade time only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_execution_time_includes_decode() {
+async fn test_execution_time_excludes_decode() {
     let bytes = slow_png();
     let decode_started = Instant::now();
     decode_image(&bytes, Some("image/png")).expect("fixture decodes");
     let decode_ms = decode_started.elapsed().as_secs_f64() * 1000.0;
     assert!(
         decode_ms > 20.0,
-        "fixture decode too fast to measure: {decode_ms} ms"
+        "fixture decode too fast to tell apart: {decode_ms} ms"
     );
     let stamp = Arc::new(Mutex::new(None));
     let service = mock_service(Behavior::Stamp(Arc::clone(&stamp)));
@@ -1429,12 +1432,102 @@ async fn test_execution_time_includes_decode() {
         .expect("recognize");
     let after_detect = stamp.lock().expect("detector ran").elapsed();
 
-    // Everything after detection is bounded by `after_detect`; the reported
-    // time can only exceed it by the decode that ran before detection.
+    // The clock starts just before detection, so the reported time can exceed
+    // the time measured from detection only by a log call, never by a decode.
     let after_detect_ms = after_detect.as_secs_f64() * 1000.0;
     assert!(
-        response.execution_time_ms > after_detect_ms + 10.0,
-        "execution_time_ms {} does not include decode (cascade took {after_detect_ms} ms, decode about {decode_ms} ms)",
+        response.execution_time_ms < after_detect_ms + 5.0,
+        "execution_time_ms {} includes decode (cascade took {after_detect_ms} ms, decode about {decode_ms} ms)",
         response.execution_time_ms
     );
+}
+
+// --- application/x-www-form-urlencoded bodies -------------------------------------------------
+
+fn urlencoded(body: &[u8]) -> Vec<u8> {
+    request(
+        "POST",
+        "/recognize",
+        &[("Content-Type", "application/x-www-form-urlencoded")],
+        body,
+    )
+}
+
+fn not_a_file_details(input: &str) -> Value {
+    json!([{
+        "type": "value_error",
+        "loc": ["body", "file"],
+        "msg": "Value error, Expected UploadFile, received: <class 'str'>",
+        "input": input,
+        "ctx": {"error": {}}
+    }])
+}
+
+/// The exact request of Python `test_recognize_text_field_instead_of_file_is_422`
+/// (httpx `data={"file": "not-a-file"}`); expected bodies recorded from FastAPI.
+#[tokio::test]
+async fn test_urlencoded_text_file_field_is_422() {
+    let addr = serve(mock_service(Behavior::Empty)).await;
+
+    let single = exchange(addr, urlencoded(b"file=not-a-file")).await;
+    let repeated = exchange(addr, urlencoded(b"file=first&file=second&note=x")).await;
+    let absent = exchange(addr, urlencoded(b"note=x")).await;
+
+    let message = "Request validation error.";
+    let kind = "RequestValidationError";
+    assert_api_error(
+        &single,
+        422,
+        message,
+        kind,
+        &not_a_file_details("not-a-file"),
+    );
+    assert_api_error(&repeated, 422, message, kind, &not_a_file_details("second"));
+    assert_api_error(&absent, 422, message, kind, &missing_file_details());
+}
+
+#[tokio::test]
+async fn test_urlencoded_value_over_the_text_cap_is_rejected() {
+    let addr = serve(mock_service(Behavior::Empty)).await;
+    let mut body = b"file=".to_vec();
+    body.extend(vec![b'a'; MAX_TEXT_FIELD_BYTES + 1]);
+
+    let reply = exchange(addr, urlencoded(&body)).await;
+
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.text(),
+        r#"{"detail":"Part exceeded maximum size of 64KB."}"#
+    );
+}
+
+// --- Echoed part Content-Type is capped -----------------------------------------------------
+
+#[tokio::test]
+async fn test_long_part_content_type_is_truncated_in_the_error() {
+    let addr = serve(mock_service(Behavior::Empty)).await;
+    let declared = format!("image/{}", "x".repeat(5000));
+
+    let reply = post_file(addr, "a.jpg", &declared, sample_jpeg()).await;
+
+    // 128 chars kept ("image/" + 122 x), then "...".
+    let echoed = format!("image/{}...", "x".repeat(122));
+    let message = format!("Unsupported content type '{echoed}'. {ALLOWED_TYPES}");
+    assert_api_error(&reply, 400, &message, "InvalidImageError", &Value::Null);
+    assert!(
+        reply.body.len() < 600,
+        "{} bytes reflected",
+        reply.body.len()
+    );
+}
+
+#[tokio::test]
+async fn test_long_content_type_parameters_still_validate() {
+    let addr = serve(mock_service(Behavior::Humans(1))).await;
+    let declared = format!("image/jpeg; note={}", "p".repeat(5000));
+
+    let reply = post_file(addr, "a.jpg", &declared, sample_jpeg()).await;
+
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.json()["human_count"], json!(1));
 }
