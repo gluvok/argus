@@ -244,6 +244,7 @@ fn jpeg_header_over_pixel_cap_is_rejected_before_any_pixel_buffer() {
     // message also wins over libjpeg's own 65,500 px axis limit (65,501, 65,535).
     for (w, h) in [
         (20_000u16, 20_000u16),
+        (5_001, 5_000),
         (8_193, 8_192),
         (65_500, 65_500),
         (65_501, 65_501),
@@ -278,12 +279,18 @@ fn jpeg_header_over_pixel_cap_is_rejected_before_any_pixel_buffer() {
 
 #[test]
 fn jpeg_at_the_pixel_cap_edge_passes_the_budget_check() {
-    // 8192 x 8192 = exactly MAX_IMAGE_PIXELS is not a budget error. The 600 byte
-    // file holds one 16x16 MCU grid of entropy data; like Pillow, the decoder
-    // accepts the libjpeg "premature end of data segment" warning and fills the rest.
-    let jpg = jpeg_with_declared_size(8_192, 8_192);
-    let img = decode_image(&jpg, Some("image/jpeg")).expect("at the cap is within budget");
-    assert_eq!(img.dimensions(), (8_192, 8_192));
+    // 5000 x 5000 = exactly MAX_IMAGE_PIXELS is not a budget error, and neither
+    // is 5000 x 4999 (one row under) or 6000 x 4000 (24 MP, the largest common
+    // camera frame the cap is sized for). The 600 byte file holds one 16x16 MCU
+    // grid of entropy data; like Pillow, the decoder accepts the libjpeg
+    // "premature end of data segment" warning and fills the rest.
+    assert_eq!(MAX_IMAGE_PIXELS, 5_000 * 5_000);
+    for (w, h) in [(5_000u16, 5_000u16), (5_000, 4_999), (6_000, 4_000)] {
+        let jpg = jpeg_with_declared_size(w, h);
+        let img = decode_image(&jpg, Some("image/jpeg"))
+            .unwrap_or_else(|err| panic!("{w}x{h} is within budget: {}", err.message()));
+        assert_eq!(img.dimensions(), (u32::from(w), u32::from(h)));
+    }
 }
 
 const CORRUPT_UPLOAD_MESSAGE: &str =
@@ -756,8 +763,14 @@ fn all_57_golden_images_match_pillow_rgb_sha256() {
 
 #[test]
 fn png_header_declaring_178m_pixels_and_over_cap_are_rejected_before_allocation() {
-    // 17,800 x 10,000 = 178,000,000 pixels (~178M px) and just over 64 MiPx cap.
-    for (w, h) in [(17_800, 10_000), (17_896, 10_000), (8_193, 8_192)] {
+    // 17,800 x 10,000 = 178,000,000 pixels (~178M px), plus 5001 x 5000, which is
+    // 5,000 pixels over the 25,000,000 pixel cap.
+    for (w, h) in [
+        (17_800, 10_000),
+        (17_896, 10_000),
+        (8_193, 8_192),
+        (5_001, 5_000),
+    ] {
         let png = build_png_with_ihdr(w, h, 2);
         let err = decode_image(&png, Some("image/png")).expect_err("pixel bomb must be rejected");
         assert!(
@@ -767,7 +780,7 @@ fn png_header_declaring_178m_pixels_and_over_cap_are_rejected_before_allocation(
             err.message()
         );
     }
-    assert_eq!(MAX_IMAGE_PIXELS, 67_108_864);
+    assert_eq!(MAX_IMAGE_PIXELS, 25_000_000);
 }
 
 #[test]
