@@ -242,7 +242,7 @@
     "model_files": ["PP-OCRv6_det_small.onnx", "ch_ppocr_mobile_v2.0_cls_mobile.onnx", "PP-OCRv6_rec_small.onnx"],
     "rec_character_count": 18710,
     "rec_character_sha256": "f179d406aa6862abef950c1881ecc70b67a09728578ae0f8a37cdab1bf0b4634",
-    "rec_characters_file": "rapidocr_rec_chars.json"
+    "rec_characters_file": "crates/anpr/src/rapidocr/rec_chars.json"
   },
   "yolo26n": {
     "agnostic_nms": true,

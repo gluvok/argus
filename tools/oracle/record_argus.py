@@ -1091,7 +1091,7 @@ def models_doc(stages: Stages, verified: list[dict[str, Any]], src: Path) -> dic
             "engine": "openvino",
             "rec_character_count": len(characters),
             "rec_character_sha256": sha256_bytes("\n".join(characters).encode("utf-8")),
-            "rec_characters_file": "rapidocr_rec_chars.json",
+            "rec_characters_file": "crates/anpr/src/rapidocr/rec_chars.json",
             "model_files": [by_name[n]["file"] for n in ("rapidocr_det", "rapidocr_cls", "rapidocr_rec")],
         },
         "fast_alpr": {
@@ -1190,7 +1190,7 @@ coordinates. Image keys are `N.jpg` for tests/images/N.jpg, N = 1..57.
 - `imgops/enhance_trace.json`: enhance_contrast on a 32x24 synthetic image with every intermediate array (resize, gray, clahe, blackhat, subtract, blur, sharpen, output).
 - `imgops/enhance_crops.json` with `enhance_K_in.png` / `enhance_K_out.png` (K = 0..4): enhance_contrast on five real padded plate crops (source image, padded_box, sizes, RGB sha256s).
 - `models.json`: rapidocr resolved config (use_cls true, Det/Cls/Rec params, openvino threads), Fast-ALPR detector and OCR plate config, YOLO26n IR hashes and onnx I/O, and every third-party model file (name, file, url, sha256, tofu, published hash, onnx inputs/outputs).
-- `rapidocr_rec_chars.json`: the PP-OCRv6 recognition character list in decoder index order (blank first, space last) with count and sha256.
+- The PP-OCRv6 recognition character list is not recorded here: production embeds `crates/anpr/src/rapidocr/rec_chars.json` (decoder index order, blank first, space last) with `include_str!`. `models.json` records its count and sha256, and `verified_char_dict_matches_golden_count_and_sha256` in `tests/rapidocr.rs` checks the file against them.
 - `decode.json`: `images[N.jpg] = {file_sha256, exif_orientation, width, height, mean_rgb, rgb_sha256}` for the PIL-decoded, EXIF-transposed RGB image.
 - `fixtures/exif6.jpg` and `fixtures/exif6.json`: synthetic JPEG with EXIF orientation 6 and the oriented size, mean and sha256 Python produces.
 """
@@ -1286,10 +1286,7 @@ def write_images_json(writer: Writer, records: dict[str, dict[str, Any]], ort_me
 
 
 def write_models(writer: Writer, stages: Stages, verified: list[dict[str, Any]], src: Path) -> None:
-    doc = models_doc(stages, verified, src)
-    characters = list(stages.rapid.text_rec.postprocess_op.character)
-    writer.json("models.json", doc)
-    writer.json("rapidocr_rec_chars.json", {"count": len(characters), "sha256": doc["rapidocr"]["rec_character_sha256"], "chars": characters})
+    writer.json("models.json", models_doc(stages, verified, src))
 
 
 def main() -> int:
