@@ -4,8 +4,8 @@ use image::RgbImage;
 use ndarray::Array4;
 use ort::{inputs, session::Session, value::Tensor};
 
-use super::resize::resize_linear_two_pass;
 use crate::api_types::ServiceError;
+use crate::imgops::{ChannelOrder, resize_linear_rgb_ordered};
 
 /// Model input side length (608x608).
 pub const DETECTOR_INPUT_SIZE: u32 = 608;
@@ -32,6 +32,7 @@ pub struct LetterboxPrep {
 
 /// Letterbox an `RgbImage` into a `f32[1, 3, 608, 608]` NCHW RGB tensor.
 ///
+/// The resize runs on a BGR-ordered buffer, as cv2 receives it in Python.
 /// Mirrors `open_image_models.detection.core.yolo_v9.preprocess` (Python rounds half to even).
 pub fn letterbox_detector(img: &RgbImage) -> Result<LetterboxPrep, ServiceError> {
     let (src_w, src_h) = img.dimensions();
@@ -53,7 +54,8 @@ pub fn letterbox_detector(img: &RgbImage) -> Result<LetterboxPrep, ServiceError>
     let resized = if (src_w, src_h) == (new_w, new_h) {
         img.clone()
     } else {
-        resize_linear_two_pass(img, new_w, new_h)
+        resize_linear_rgb_ordered(img, new_w, new_h, ChannelOrder::Bgr)
+            .map_err(|_| ServiceError::new("Fast-ALPR detector resize failed", 500))?
     };
 
     let side_usize = DETECTOR_INPUT_SIZE as usize;

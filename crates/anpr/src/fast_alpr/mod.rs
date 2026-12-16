@@ -4,7 +4,6 @@ pub mod detector;
 pub mod engine;
 pub mod ocr;
 pub mod padding;
-pub mod resize;
 
 use std::cmp::Ordering;
 

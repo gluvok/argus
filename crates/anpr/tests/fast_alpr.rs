@@ -5,7 +5,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use anpr::fast_alpr::detector::letterbox_detector;
-use anpr::fast_alpr::resize::resize_linear_two_pass;
 use anpr::fast_alpr::{
     FastAlprScan, compute_padded_box, compute_padded_crop, get_fast_alpr_engine, run_fast_alpr,
     scan_fast_alpr, warm_up,
@@ -13,7 +12,6 @@ use anpr::fast_alpr::{
 use anpr::image_input::load_rgb_path;
 use image::{RgbImage, imageops::crop_imm};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const GOLDEN_PATH: &str = "crates/anpr/tests/golden/fast_alpr.json";
@@ -193,11 +191,8 @@ fn crop_vehicle(img: &RgbImage, bbox: [i32; 4]) -> RgbImage {
     crop_imm(img, x1, y1, x2.saturating_sub(x1), y2.saturating_sub(y1)).to_image()
 }
 
-/// Spec thresholds from the A7 brief.
+/// Acceptance bar from the A7 brief.
 const SPEC_OCR_EXACT_PCT: f64 = 98.0;
-/// Regression floors that hold with the current JPEG decoder (see the ignored spec test).
-const FLOOR_OCR_EXACT_PCT: f64 = 90.0;
-const FLOOR_PLATE_SCANS_MATCHED: usize = 110;
 
 fn run_oracle() -> OracleStats {
     setup_repo_cwd();
@@ -240,6 +235,8 @@ impl OracleStats {
     }
 }
 
+/// A7 acceptance bars: every golden detector box within 2 px, OCR text exact on at least 98 %
+/// of golden crops (each miss printed above), and every full + vehicle plate list equal.
 #[test]
 fn test_fast_alpr_matches_golden_oracle() {
     let stats = run_oracle();
@@ -248,33 +245,11 @@ fn test_fast_alpr_matches_golden_oracle() {
         "all detector boxes must match within +/-2 px"
     );
     assert!(
-        stats.ocr_pct() >= FLOOR_OCR_EXACT_PCT,
-        "OCR exact text rate {:.2}% < floor {FLOOR_OCR_EXACT_PCT}% ({}/{})",
+        stats.ocr_pct() >= SPEC_OCR_EXACT_PCT,
+        "OCR exact text rate {:.2}% < {SPEC_OCR_EXACT_PCT}% ({}/{})",
         stats.ocr_pct(),
         stats.ocr_exact,
         stats.ocr_total
-    );
-    assert!(
-        stats.plate_scans_matched >= FLOOR_PLATE_SCANS_MATCHED,
-        "plate scans matched {} < floor {FLOOR_PLATE_SCANS_MATCHED} of {}",
-        stats.plate_scans_matched,
-        stats.plate_scans_total
-    );
-}
-
-/// A7 acceptance criteria verbatim. Fails today because `image_input` (zune-jpeg) does not
-/// decode the test JPEGs bit-identically to PIL/libjpeg; with PIL-decoded pixels the same
-/// pipeline scores OCR 139/141 (98.58%) and plates 115/116. Run with `--ignored` once the
-/// decoder is bit-exact.
-#[test]
-#[ignore = "blocked on bit-exact JPEG decode in anpr::image_input"]
-fn test_fast_alpr_meets_a7_spec_thresholds() {
-    let stats = run_oracle();
-    assert_eq!(stats.det_matched, stats.det_total);
-    assert!(
-        stats.ocr_pct() >= SPEC_OCR_EXACT_PCT,
-        "OCR exact text rate {:.2}% < {SPEC_OCR_EXACT_PCT}%",
-        stats.ocr_pct()
     );
     assert_eq!(
         stats.plate_scans_matched, stats.plate_scans_total,
@@ -282,7 +257,6 @@ fn test_fast_alpr_meets_a7_spec_thresholds() {
     );
 }
 
-/// Padding is deterministic given the golden detector box, so it must match exactly.
 #[test]
 fn test_padding_matches_golden_padded_boxes() {
     setup_repo_cwd();
@@ -330,68 +304,4 @@ fn test_detector_rejects_empty_image() {
         .err()
         .expect("empty image rejected");
     assert_eq!(err.status_code, 500);
-}
-
-fn gray_row(vals: &[u8]) -> RgbImage {
-    let raw: Vec<u8> = vals.iter().flat_map(|&v| [v, v, v]).collect();
-    RgbImage::from_raw(vals.len() as u32, 1, raw).expect("row")
-}
-
-/// Expected values are `cv2.resize(..., INTER_LINEAR)` outputs recorded in the arm64 oracle image.
-#[test]
-fn test_two_pass_resize_matches_cv2_rows() {
-    let cases: [(u32, &[u8]); 3] = [
-        (5, &[0, 26, 128, 229, 255]),
-        (8, &[0, 0, 32, 96, 159, 223, 255, 255]),
-        (
-            13,
-            &[0, 0, 0, 10, 49, 88, 128, 167, 206, 245, 255, 255, 255],
-        ),
-    ];
-    for (dst_w, expected) in cases {
-        let out = resize_linear_two_pass(&gray_row(&[0, 255]), dst_w, 1);
-        let got: Vec<u8> = out.pixels().map(|p| p[0]).collect();
-        assert_eq!(got, expected, "dst_w={dst_w}");
-    }
-}
-
-fn synthetic(width: u32, height: u32) -> RgbImage {
-    let mut img = RgbImage::new(width, height);
-    for (x, y, px) in img.enumerate_pixels_mut() {
-        for c in 0..3_u32 {
-            px[c as usize] = ((37 * x + 91 * y + 53 * c * c + 11 * x * y) % 256) as u8;
-        }
-    }
-    img
-}
-
-/// SHA-256 of `cv2.resize(..., INTER_LINEAR)` output recorded in the arm64 oracle image for
-/// upscales to the OCR input size (the plate-crop regime).
-#[test]
-fn test_two_pass_resize_matches_cv2_upscale_digests() {
-    let cases: [(u32, u32, &str); 3] = [
-        (
-            52,
-            37,
-            "6866af84877151115d0de995b77c62acf86d7fb4e14674071bce08c944602f7b",
-        ),
-        (
-            83,
-            45,
-            "bd921a1a7b915d3a21680dc5c069cc7eac2963d63aa81bc9927057416446865d",
-        ),
-        (
-            110,
-            60,
-            "595f857252e21e8b887dd85c3bc410f3f5f18184b163bdd9934021792cf4ddcf",
-        ),
-    ];
-    for (sw, sh, expected) in cases {
-        let out = resize_linear_two_pass(&synthetic(sw, sh), 128, 64);
-        let digest: String = Sha256::digest(out.as_raw())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        assert_eq!(digest, expected, "{sw}x{sh} -> 128x64");
-    }
 }

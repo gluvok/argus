@@ -8,8 +8,8 @@ use ort::{
     value::{Tensor, TensorElementType, ValueType},
 };
 
-use super::resize::resize_linear_two_pass;
 use crate::api_types::ServiceError;
+use crate::imgops::resize_linear_rgb;
 use crate::plate_rules::resolve_plate_from_text;
 
 /// OCR model input width.
@@ -54,7 +54,8 @@ pub fn preprocess_ocr_crop(crop: &RgbImage) -> Result<Array4<u8>, ServiceError> 
     if crop.width() == 0 || crop.height() == 0 {
         return Err(ServiceError::new("Fast-ALPR OCR received empty crop", 500));
     }
-    let resized = resize_linear_two_pass(crop, OCR_WIDTH, OCR_HEIGHT);
+    let resized = resize_linear_rgb(crop, OCR_WIDTH, OCR_HEIGHT)
+        .map_err(|_| ServiceError::new("Fast-ALPR OCR resize failed", 500))?;
     let h = OCR_HEIGHT as usize;
     let w = OCR_WIDTH as usize;
     Array4::from_shape_vec((1, h, w, 3), resized.into_raw())
