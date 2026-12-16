@@ -240,48 +240,311 @@ fn jpeg_with_declared_size(width: u16, height: u16) -> Vec<u8> {
 
 #[test]
 fn jpeg_header_over_pixel_cap_is_rejected_before_any_pixel_buffer() {
-    // 20,000 x 20,000 = 400M px declared by a ~600 byte file; the header alone must reject it.
-    for (w, h) in [(20_000u16, 20_000u16), (8_193, 8_192), (65_500, 65_500)] {
+    // The SOF dimensions are checked before libjpeg sees the file, so the budget
+    // message also wins over libjpeg's own 65,500 px axis limit (65,501, 65,535).
+    for (w, h) in [
+        (20_000u16, 20_000u16),
+        (8_193, 8_192),
+        (65_500, 65_500),
+        (65_501, 65_501),
+        (65_535, 65_535),
+        (65_501, 1),
+    ] {
         let jpg = jpeg_with_declared_size(w, h);
         for err in [
             decode_image(&jpg, Some("image/jpeg")).expect_err("jpeg bomb"),
             load_rgb_bytes(&jpg).expect_err("jpeg bomb via load_rgb_bytes"),
         ] {
-            assert!(
-                err.message()
-                    .starts_with("Image dimensions exceed permitted budget:"),
-                "unexpected error for {w}x{h}: {}",
-                err.message()
-            );
+            let over_cap = u64::from(w) * u64::from(h) > MAX_IMAGE_PIXELS;
+            if over_cap {
+                assert!(
+                    err.message()
+                        .starts_with("Image dimensions exceed permitted budget:"),
+                    "unexpected error for {w}x{h}: {}",
+                    err.message()
+                );
+            } else {
+                // 65,501 x 1 is under the pixel cap; libjpeg rejects the axis.
+                assert!(
+                    err.message()
+                        .ends_with(": corrupted or truncated image data."),
+                    "unexpected error for {w}x{h}: {}",
+                    err.message()
+                );
+            }
         }
     }
 }
 
 #[test]
 fn jpeg_at_the_pixel_cap_edge_passes_the_budget_check() {
-    // 8192 x 8192 = exactly MAX_IMAGE_PIXELS: header is accepted, the truncated
-    // entropy data then fails as corrupt (not as a budget error).
+    // 8192 x 8192 = exactly MAX_IMAGE_PIXELS is not a budget error. The 600 byte
+    // file holds one 16x16 MCU grid of entropy data; like Pillow, the decoder
+    // accepts the libjpeg "premature end of data segment" warning and fills the rest.
     let jpg = jpeg_with_declared_size(8_192, 8_192);
-    let err = decode_image(&jpg, Some("image/jpeg")).expect_err("declared size has no pixel data");
-    assert_eq!(
-        err.message(),
-        "Uploaded file is not a valid image: corrupted or truncated image data."
-    );
+    let img = decode_image(&jpg, Some("image/jpeg")).expect("at the cap is within budget");
+    assert_eq!(img.dimensions(), (8_192, 8_192));
+}
+
+const CORRUPT_UPLOAD_MESSAGE: &str =
+    "Uploaded file is not a valid image: corrupted or truncated image data.";
+
+fn corpus_image(name: &str) -> Vec<u8> {
+    fs::read(crate_root().join("../../tests/images").join(name)).expect("read corpus image")
+}
+
+/// Offset of the first byte after the first SOS segment header.
+fn jpeg_scan_start(jpg: &[u8]) -> usize {
+    let mut pos = 2;
+    loop {
+        assert_eq!(jpg[pos], 0xFF, "marker at {pos}");
+        let marker = jpg[pos + 1];
+        let len = usize::from(u16::from_be_bytes([jpg[pos + 2], jpg[pos + 3]]));
+        pos += 2 + len;
+        if marker == 0xDA {
+            return pos;
+        }
+    }
+}
+
+/// Deterministic damage applied to a baseline JPEG. The same rules, written in
+/// Python, produced the Pillow ground truth in `PILLOW_ACCEPTS`/`PILLOW_REJECTS`/
+/// `STRICTER_THAN_PILLOW` (generator: Pillow 13.0.0, libjpeg-turbo 3.2.0, in the
+/// `argus-oracle` image, `--network none`, repo mounted read-only, input
+/// `tests/images/1.jpg`). `a+b` applies `a`, then `b` to its result.
+///
+/// ```python
+/// start = <offset after the first SOS segment>; span = len(data) - 2 - start
+/// flipN:      x = N; repeat 3 times:
+///               x = (x * 1664525 + 1013904223) & 0xFFFFFFFF
+///               data[start + ((x >> 8) % span)] = x >> 24
+/// midcut:     data[:start + span // 2] + data[start + span // 2 + 100:]
+/// junk:       data[:-2] + b"JUNKJUNKJUNKJUNK" + data[-2:]
+/// trailing:   data + b"\xa5" * 64
+/// rst:        data[:start + span // 10] + b"\xff\xd5" + data[start + span // 10:]
+/// trunc_half: data[:len // 2]    trunc10: data[:-10]    trunc_eoi: data[:-2]
+/// truth:      sha256(ImageOps.exif_transpose(Image.open(BytesIO(b))).convert("RGB").tobytes())
+/// ```
+fn damaged_variant(data: &[u8], name: &str) -> Vec<u8> {
+    name.split('+')
+        .fold(data.to_vec(), |current, step| damage_step(&current, step))
+}
+
+fn damage_step(data: &[u8], step: &str) -> Vec<u8> {
+    let start = jpeg_scan_start(data);
+    let span = data.len() - 2 - start;
+    if let Some(seed) = step.strip_prefix("flip") {
+        let mut out = data.to_vec();
+        let mut x: u32 = seed.parse().expect("flip seed");
+        for _ in 0..3 {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            out[start + ((x >> 8) as usize % span)] = (x >> 24) as u8;
+        }
+        return out;
+    }
+    match step {
+        "midcut" => {
+            let at = start + span / 2;
+            [&data[..at], &data[at + 100..]].concat()
+        }
+        "junk" => [
+            &data[..data.len() - 2],
+            b"JUNKJUNKJUNKJUNK",
+            &data[data.len() - 2..],
+        ]
+        .concat(),
+        "trailing" => [data, &[0xA5u8; 64][..]].concat(),
+        "rst" => {
+            let at = start + span / 10;
+            [&data[..at], &[0xFF, 0xD5][..], &data[at..]].concat()
+        }
+        "trunc_half" => data[..data.len() / 2].to_vec(),
+        "trunc10" => data[..data.len() - 10].to_vec(),
+        "trunc_eoi" => data[..data.len() - 2].to_vec(),
+        other => panic!("unknown damage step {other}"),
+    }
+}
+
+/// Variants of 1.jpg that Pillow decodes (libjpeg warnings only), with its RGB sha256.
+const PILLOW_ACCEPTS: &[(&str, &str)] = &[
+    (
+        "flip1",
+        "0560b203ebd6c45c3bcca849e9337d7b22435732c9cfcd14fc09946ab0ef5d15",
+    ),
+    (
+        "flip2",
+        "d57bf293243874c8458066354a9462c09f66633d5bd84f185fc89e31abd4f3ba",
+    ),
+    (
+        "flip3",
+        "3e397355ffd5be3d7afe85ae0793743f9f9e8c524af708870ff8be729c14f9ee",
+    ),
+    (
+        "flip5",
+        "09a2285d9d78627cf1de4bcb0c2c10904bc0c254bd3ea2075f9b23ce9ee1df2b",
+    ),
+    (
+        "flip6",
+        "a36c4910c0cc73ba2fdc7e7eafff5bc6e93094513b2557aadddcc58e213f971a",
+    ),
+    (
+        "flip7",
+        "151e1f3a14dbd4e7413107c75def7b078aacd50545657ddb2b3ec72436885603",
+    ),
+    (
+        "flip8",
+        "b30968d3a133eace8b08f52ec3f292ac2058f4abdf0d44315c9e3d9cf88cf50d",
+    ),
+    (
+        "midcut",
+        "8c2e39441840551781c9800969f5017286eb9ba9a6255ab18a9c6d33c4ae5f06",
+    ),
+    (
+        "junk",
+        "15fd0b35e2a09decf4d3ec7ffbc71bb05150c936d6e136ed57dc0629a25fa0ff",
+    ),
+    (
+        "trailing",
+        "15fd0b35e2a09decf4d3ec7ffbc71bb05150c936d6e136ed57dc0629a25fa0ff",
+    ),
+];
+
+/// Variants Pillow raises on: flip4 ("broken data stream", a fatal libjpeg error
+/// that follows a warning) and truncations ("image file is truncated"), including
+/// truncation after an earlier corrupt-data warning, which hides TurboJPEG's own
+/// "Premature end of JPEG file" warning and is caught by the EOI check instead.
+const PILLOW_REJECTS: &[&str] = &[
+    "flip4",
+    "trunc_half",
+    "trunc10",
+    "trunc_eoi",
+    "flip3+trunc_half",
+    "midcut+trunc_eoi",
+];
+
+/// Damaged files without an EOI that Pillow still decodes, with the sha256 it
+/// produced. Pillow only raises "truncated" when the entropy decoder needs bytes
+/// past the end of the data; here the decoder stopped early (corrupt data, a stray
+/// marker) or the junk tail supplied the bytes, so the missing EOI never mattered.
+/// This decoder rejects every file whose first scan is not followed by an EOI: it
+/// cannot see how far libjpeg read, and TurboJPEG's own "Premature end of JPEG
+/// file" warning is hidden whenever an earlier warning fired (`rst+trunc_half` is
+/// one: the stray marker's warning comes first). A half-decoded frame is the worse
+/// failure for plate reading, so the stricter rule is deliberate and pinned here.
+const STRICTER_THAN_PILLOW: &[(&str, &str)] = &[
+    (
+        "flip1+trunc_eoi",
+        "0560b203ebd6c45c3bcca849e9337d7b22435732c9cfcd14fc09946ab0ef5d15",
+    ),
+    (
+        "flip2+trunc10",
+        "d57bf293243874c8458066354a9462c09f66633d5bd84f185fc89e31abd4f3ba",
+    ),
+    (
+        "junk+trunc_eoi",
+        "15fd0b35e2a09decf4d3ec7ffbc71bb05150c936d6e136ed57dc0629a25fa0ff",
+    ),
+    (
+        "junk+trunc10",
+        "15fd0b35e2a09decf4d3ec7ffbc71bb05150c936d6e136ed57dc0629a25fa0ff",
+    ),
+    (
+        "rst+trunc_half",
+        "de0380bda85a6f7e71a3b89f1caaf25dd63df6df3348871ce9ab98116fb993ac",
+    ),
+    (
+        "rst+trunc_eoi",
+        "de0380bda85a6f7e71a3b89f1caaf25dd63df6df3348871ce9ab98116fb993ac",
+    ),
+];
+
+#[test]
+fn damaged_jpegs_pillow_accepts_decode_to_pillows_exact_pixels() {
+    let data = corpus_image("1.jpg");
+    for &(name, expected_sha) in PILLOW_ACCEPTS {
+        let bytes = damaged_variant(&data, name);
+        assert_ne!(bytes, data, "{name} must actually damage the file");
+        let img = decode_image(&bytes, Some("image/jpeg"))
+            .unwrap_or_else(|err| panic!("{name}: Pillow accepts, got {}", err.message()));
+        assert_eq!(img.dimensions(), (800, 800), "{name}");
+        assert_eq!(
+            rgb_stats(&img).1,
+            expected_sha,
+            "{name} differs from Pillow"
+        );
+    }
 }
 
 #[test]
-fn truncated_jpeg_is_rejected_not_padded() {
-    let jpg = encode_rgb(64, 64, [200, 100, 50], ImageFormat::Jpeg);
-    let err = decode_image(&jpg[..jpg.len() / 2], Some("image/jpeg"))
-        .expect_err("truncated JPEG must fail like Pillow");
-    assert_eq!(
-        err.message(),
-        "Uploaded file is not a valid image: corrupted or truncated image data."
-    );
+fn damaged_jpegs_pillow_rejects_are_rejected_with_the_standard_message() {
+    let data = corpus_image("1.jpg");
+    for &name in PILLOW_REJECTS {
+        let result = decode_image(&damaged_variant(&data, name), Some("image/jpeg"));
+        let Err(err) = result else {
+            panic!("{name}: Pillow raises on this file, but it decoded");
+        };
+        assert_eq!(err.message(), CORRUPT_UPLOAD_MESSAGE, "{name}");
+    }
 }
 
 #[test]
-fn cmyk_jpeg_falls_back_to_image_crate_without_panicking() {
+fn jpegs_without_an_eoi_are_rejected_even_where_pillow_tolerates_them() {
+    let data = corpus_image("1.jpg");
+    for &(name, _pillow_sha) in STRICTER_THAN_PILLOW {
+        let result = decode_image(&damaged_variant(&data, name), Some("image/jpeg"));
+        let Err(err) = result else {
+            panic!("{name}: a JPEG without its EOI must be rejected");
+        };
+        assert_eq!(err.message(), CORRUPT_UPLOAD_MESSAGE, "{name}");
+    }
+}
+
+fn progressive_jpeg() -> Vec<u8> {
+    let image = turbojpeg::Image::mandelbrot(64, 64, turbojpeg::PixelFormat::RGB);
+    let mut compressor = turbojpeg::Compressor::new().expect("compressor");
+    compressor.set_progressive(true).expect("progressive");
+    compressor
+        .compress_to_vec(image.as_deref())
+        .expect("compress progressive")
+}
+
+/// `jpg` with its last scan (SOS segment + entropy data) repeated `extra` more times.
+fn with_repeated_last_scan(jpg: &[u8], extra: usize) -> Vec<u8> {
+    let body = &jpg[..jpg.len() - 2];
+    let last_sos = body
+        .windows(2)
+        .rposition(|pair| pair == [0xFF, 0xDA])
+        .expect("progressive JPEG has an SOS");
+    let mut out = body.to_vec();
+    for _ in 0..extra {
+        out.extend_from_slice(&body[last_sos..]);
+    }
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}
+
+#[test]
+fn progressive_scan_limit_rejects_scan_bombs_but_accepts_normal_progressive() {
+    let normal = progressive_jpeg();
+    let img = decode_image(&normal, Some("image/jpeg")).expect("normal progressive decodes");
+    assert_eq!(img.dimensions(), (64, 64));
+
+    // Control: a repeated final scan well under the 100-scan limit still decodes.
+    let under = with_repeated_last_scan(&normal, 50);
+    assert_eq!(
+        decode_image(&under, Some("image/jpeg"))
+            .expect("under the scan limit")
+            .dimensions(),
+        (64, 64)
+    );
+
+    let bomb = with_repeated_last_scan(&normal, 150);
+    let err = decode_image(&bomb, Some("image/jpeg")).expect_err("scan bomb must be rejected");
+    assert_eq!(err.message(), CORRUPT_UPLOAD_MESSAGE);
+}
+
+#[test]
+fn cmyk_jpeg_is_decoded_by_the_image_crate_fallback() {
     let pixels = vec![40u8; 16 * 16 * 4];
     let cmyk = turbojpeg::Image {
         pixels: pixels.as_slice(),
@@ -295,16 +558,11 @@ fn cmyk_jpeg_falls_back_to_image_crate_without_panicking() {
         .set_subsamp(turbojpeg::Subsamp::None)
         .expect("subsamp");
     let jpg = compressor.compress_to_vec(cmyk).expect("compress CMYK");
-    // Either the image crate decodes it (16x16) or it reports a client-safe error.
-    match decode_image(&jpg, Some("image/jpeg")) {
-        Ok(img) => assert_eq!(img.dimensions(), (16, 16)),
-        Err(err) => assert!(
-            err.message()
-                .starts_with("Uploaded file is not a valid image:"),
-            "unexpected CMYK error: {}",
-            err.message()
-        ),
-    }
+    // The image crate decodes it. This path is not Pillow-parity (the CMYK to RGB
+    // conversion differs), it only has to stay a stable, panic-free fallback.
+    let img = decode_image(&jpg, Some("image/jpeg")).expect("CMYK fallback decodes");
+    assert_eq!(img.dimensions(), (16, 16));
+    assert_eq!(img.get_pixel(0, 0).0, [6, 6, 6]);
 }
 
 #[test]
@@ -489,16 +747,45 @@ proptest! {
     }
 
     #[test]
-    fn jpeg_prefixed_random_bytes_never_panic_or_leak(
-        tail in proptest::collection::vec(any::<u8>(), 0..2048),
+    fn mutated_valid_jpeg_never_panics_leaks_or_returns_a_malformed_image(
+        flips in proptest::collection::vec((any::<proptest::sample::Index>(), any::<u8>()), 0..8),
+        cut in proptest::option::of(any::<proptest::sample::Index>()),
+        app1_len in proptest::option::of(any::<u16>()),
     ) {
-        let mut bytes = vec![0xFF, 0xD8, 0xFF, 0xE1];
-        bytes.extend_from_slice(&tail);
-        if let Err(err) = decode_image(&bytes, None) {
-            let msg = err.message();
-            prop_assert!(!msg.contains("0x"), "leaked hex in error: {msg}");
-            prop_assert!(!msg.contains("TurboJPEG"), "leaked library text in error: {msg}");
-            prop_assert!(!msg.contains('{'), "leaked Debug brace in error: {msg}");
+        let mut bytes = fs::read(crate_root().join("tests/golden/fixtures/exif6.jpg"))
+            .expect("read exif6.jpg");
+        let app1 = bytes
+            .windows(2)
+            .position(|pair| pair == [0xFF, 0xE1])
+            .expect("exif6.jpg has an APP1 segment");
+        if let Some(len) = app1_len {
+            bytes[app1 + 2..app1 + 4].copy_from_slice(&len.to_be_bytes());
+        }
+        for (at, value) in &flips {
+            let i = at.index(bytes.len());
+            bytes[i] = *value;
+        }
+        if let Some(at) = cut {
+            bytes.truncate(at.index(bytes.len() + 1));
+        }
+        match decode_image(&bytes, None) {
+            Ok(img) => {
+                let (w, h) = img.dimensions();
+                prop_assert!(u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS);
+                prop_assert_eq!(img.as_raw().len(), (w as usize) * (h as usize) * 3);
+            }
+            Err(err) => {
+                let msg = err.message();
+                prop_assert!(
+                    msg.starts_with("Uploaded file is not a valid image")
+                        || msg.starts_with("Image dimensions exceed permitted budget:")
+                        || msg.starts_with("Unsupported image format"),
+                    "unexpected error: {msg}"
+                );
+                prop_assert!(!msg.contains("0x"), "leaked hex in error: {msg}");
+                prop_assert!(!msg.contains("TurboJPEG"), "leaked library text in error: {msg}");
+                prop_assert!(!msg.contains('{'), "leaked Debug brace in error: {msg}");
+            }
         }
     }
 
@@ -516,6 +803,44 @@ proptest! {
     }
 }
 
+/// Write the probe image for `measure_max_image_peak_rss`: `dims` is `WxH`.
+fn write_rss_probe_image(path: &str, dims: &str) {
+    let mut parts = dims.split('x');
+    let w: u32 = parts.next().unwrap().parse().unwrap();
+    let h: u32 = parts.next().unwrap().parse().unwrap();
+    if path.ends_with(".jpg") {
+        let raw: Vec<u8> = (0..(w as usize) * (h as usize) * 3)
+            .map(|i| ((i / 3) % 251 + (i / 3 / w as usize) % 241 + i % 3 * 17) as u8)
+            .collect();
+        let image = turbojpeg::Image {
+            pixels: raw.as_slice(),
+            width: w as usize,
+            pitch: w as usize * 3,
+            height: h as usize,
+            format: turbojpeg::PixelFormat::RGB,
+        };
+        let mut compressor = turbojpeg::Compressor::new().expect("compressor");
+        compressor
+            .set_progressive(std::env::var("RSS_JPEG_PROGRESSIVE").is_ok_and(|v| v == "1"))
+            .expect("progressive flag");
+        let jpg = compressor.compress_to_vec(image).expect("compress jpeg");
+        fs::write(path, jpg).expect("write jpeg");
+        println!("WROTE_JPEG {path} {w}x{h}");
+        return;
+    }
+    let raw = vec![128u8; (w as usize) * (h as usize) * 3];
+    let file = fs::File::create(path).expect("create png");
+    let encoder = image::codecs::png::PngEncoder::new(std::io::BufWriter::new(file));
+    encoder
+        .write_image(&raw, w, h, image::ExtendedColorType::Rgb8)
+        .expect("write png");
+    println!("WROTE_PNG {path} {w}x{h}");
+}
+
+/// Peak-RSS probe, run explicitly in Docker. Two phases over one file path:
+/// `RSS_WRITE_DIMS=WxH RSS_PNG_PATH=x.png|x.jpg` writes an image (a `.jpg` path
+/// writes a JPEG, progressive when `RSS_JPEG_PROGRESSIVE=1`), then the same path
+/// without `RSS_WRITE_DIMS` decodes it in a fresh process and prints `VmHWM`.
 #[test]
 #[ignore = "RSS measurement helper run explicitly in Docker"]
 fn measure_max_image_peak_rss() {
@@ -531,32 +856,25 @@ fn measure_max_image_peak_rss() {
     }
 
     let path = std::env::var("RSS_PNG_PATH").expect("set RSS_PNG_PATH");
+    let is_jpeg = path.ends_with(".jpg");
     if let Ok(dims) = std::env::var("RSS_WRITE_DIMS") {
-        let mut parts = dims.split('x');
-        let w: u32 = parts.next().unwrap().parse().unwrap();
-        let h: u32 = parts.next().unwrap().parse().unwrap();
-        let raw = vec![128u8; (w as usize) * (h as usize) * 3];
-        let file = fs::File::create(&path).expect("create png");
-        let encoder = image::codecs::png::PngEncoder::new(std::io::BufWriter::new(file));
-        encoder
-            .write_image(&raw, w, h, image::ExtendedColorType::Rgb8)
-            .expect("write png");
-        println!("WROTE_PNG {path} {w}x{h}");
+        write_rss_probe_image(&path, &dims);
         return;
     }
 
-    let png_bytes = fs::read(&path).expect("read png");
+    let file_bytes = fs::read(&path).expect("read image");
     let rss_before_kib = read_vm_hwm_kib().unwrap_or(0);
-    let decoded = decode_image(&png_bytes, Some("image/png")).expect("decode png");
+    let content_type = if is_jpeg { "image/jpeg" } else { "image/png" };
+    let decoded = decode_image(&file_bytes, Some(content_type)).expect("decode image");
     let rss_after_kib = read_vm_hwm_kib().unwrap_or(0);
     let (w, h) = decoded.dimensions();
     let rgb_copy_bytes = u64::from(w) * u64::from(h) * 3;
     println!(
-        "RSS_PROBE: dims={}x{} pixels={} png_bytes={} rss_before_kib={} rss_after_kib={} peak_rss_mib={:.2} rgb_copy_mib={:.2}",
+        "RSS_PROBE: dims={}x{} pixels={} file_bytes={} rss_before_kib={} rss_after_kib={} peak_rss_mib={:.2} rgb_copy_mib={:.2}",
         w,
         h,
         u64::from(w) * u64::from(h),
-        png_bytes.len(),
+        file_bytes.len(),
         rss_before_kib,
         rss_after_kib,
         rss_after_kib as f64 / 1024.0,
