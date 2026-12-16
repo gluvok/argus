@@ -53,13 +53,27 @@ enum FilePart {
     File(Upload),
 }
 
-/// `Content-Length` above the cap: rejected before reading any body byte.
-pub(crate) fn declared_length_exceeds_cap(headers: &HeaderMap) -> bool {
+/// The `Content-Length` the client declared, when it is a plain number.
+fn declared_length(headers: &HeaderMap) -> Option<u64> {
     headers
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.trim().parse::<u64>().ok())
-        .is_some_and(|length| length > MAX_UPLOAD_BYTES as u64)
+}
+
+/// `Content-Length` above the cap: rejected before reading any body byte.
+pub(crate) fn declared_length_exceeds_cap(headers: &HeaderMap) -> bool {
+    declared_length(headers).is_some_and(|length| length > MAX_UPLOAD_BYTES as u64)
+}
+
+/// Bytes to reserve up front for the `file` part: the declared `Content-Length`
+/// (the whole body, so an upper bound on the part), but never more than
+/// `MAX_UPLOAD_BYTES`. A larger declared value is not trusted, and a body with
+/// no `Content-Length` (chunked) reserves nothing.
+fn declared_capacity(headers: &HeaderMap) -> usize {
+    declared_length(headers).map_or(0, |length| {
+        usize::try_from(length.min(MAX_UPLOAD_BYTES as u64)).unwrap_or(MAX_UPLOAD_BYTES)
+    })
 }
 
 fn has_media_type(headers: &HeaderMap, media_type: &str) -> bool {
@@ -82,7 +96,9 @@ pub(crate) async fn read_request(request: Request) -> Result<Upload, UploadError
         return read_urlencoded(request).await;
     }
     let form_data = has_media_type(headers, "multipart/form-data");
-    read_multipart(Multipart::from_request(request, &()).await, form_data).await
+    let capacity = declared_capacity(headers);
+    let multipart = Multipart::from_request(request, &()).await;
+    read_multipart(multipart, form_data, capacity).await
 }
 
 /// Urlencoded values are always text: the last `file` value is reported as
@@ -142,6 +158,7 @@ fn check_urlencoded_fields(body: &[u8]) -> Result<(), UploadError> {
 async fn read_multipart(
     multipart: Result<Multipart, MultipartRejection>,
     form_data: bool,
+    file_capacity: usize,
 ) -> Result<Upload, UploadError> {
     let mut multipart = multipart.map_err(|_| {
         if form_data {
@@ -159,7 +176,7 @@ async fn read_multipart(
         }
         let is_target = field.name() == Some(FILE_FIELD);
         target = match (is_target, field.file_name().is_some()) {
-            (true, true) => Some(FilePart::File(read_file(field).await?)),
+            (true, true) => Some(FilePart::File(read_file(field, file_capacity).await?)),
             (true, false) => Some(FilePart::Text(read_text(field).await?)),
             (false, true) => {
                 drain(field).await?;
@@ -178,15 +195,15 @@ async fn read_multipart(
     }
 }
 
-/// Buffer the `file` part. The body limit already bounds it; the explicit
-/// check keeps the bound local.
-async fn read_file(mut field: Field<'_>) -> Result<Upload, UploadError> {
+/// Buffer the `file` part into a buffer reserved with `capacity` bytes. The
+/// body limit already bounds it; the explicit check keeps the bound local.
+async fn read_file(mut field: Field<'_>, capacity: usize) -> Result<Upload, UploadError> {
     let content_type = field
         .headers()
         .get(CONTENT_TYPE)
         .map(|value| declared_content_type(value.as_bytes()));
     let filename = field.file_name().map(str::to_owned);
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(capacity);
     while let Some(chunk) = field.chunk().await.map_err(classify)? {
         if bytes.len() + chunk.len() > MAX_UPLOAD_BYTES {
             return Err(UploadError::TooLarge);
@@ -251,4 +268,120 @@ fn classify(err: MultipartError) -> UploadError {
     }
     tracing::debug!(error = %err, "multipart body rejected");
     UploadError::Malformed(PARSE_ERROR)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+
+    use super::*;
+
+    fn headers_with_length(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            CONTENT_LENGTH,
+            HeaderValue::from_str(value).expect("header"),
+        );
+        headers
+    }
+
+    #[test]
+    fn declared_capacity_follows_content_length_up_to_the_cap() {
+        let cases = [
+            ("0", 0),
+            ("1000", 1000),
+            (&MAX_UPLOAD_BYTES.to_string(), MAX_UPLOAD_BYTES),
+            (&(MAX_UPLOAD_BYTES + 1).to_string(), MAX_UPLOAD_BYTES),
+            ("999999999999", MAX_UPLOAD_BYTES),
+            ("18446744073709551615", MAX_UPLOAD_BYTES),
+            (" 1000 ", 1000),
+        ];
+        for (declared, expected) in cases {
+            assert_eq!(
+                declared_capacity(&headers_with_length(declared)),
+                expected,
+                "Content-Length {declared:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn declared_capacity_is_zero_without_a_usable_content_length() {
+        let none = HeaderMap::new();
+        assert_eq!(declared_capacity(&none), 0, "no header (chunked)");
+        for garbage in ["", "abc", "-5", "1.5", "99999999999999999999999"] {
+            assert_eq!(
+                declared_capacity(&headers_with_length(garbage)),
+                0,
+                "Content-Length {garbage:?}"
+            );
+        }
+    }
+
+    const BOUNDARY: &str = "unit-boundary";
+
+    fn multipart_body(file: &[u8]) -> Vec<u8> {
+        let mut body = format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
+             filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(file);
+        body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+        body
+    }
+
+    fn post(body: Vec<u8>, content_length: Option<usize>) -> Request {
+        let mut builder = Request::builder().method("POST").uri("/recognize").header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        );
+        if let Some(length) = content_length {
+            builder = builder.header(CONTENT_LENGTH, length);
+        }
+        builder.body(Body::from(body)).expect("request")
+    }
+
+    #[tokio::test]
+    async fn the_file_buffer_is_reserved_from_the_declared_length() {
+        let file = vec![7_u8; 1000];
+        let body = multipart_body(&file);
+        let declared = body.len();
+
+        let upload = read_request(post(body, Some(declared)))
+            .await
+            .expect("upload");
+
+        assert_eq!(upload.bytes, file);
+        assert_eq!(upload.bytes.capacity(), declared);
+    }
+
+    #[tokio::test]
+    async fn a_declared_length_over_the_cap_is_never_reserved() {
+        let file = vec![7_u8; 1000];
+        let lie = 1024 * 1024 * 1024;
+
+        let upload = read_request(post(multipart_body(&file), Some(lie)))
+            .await
+            .expect("upload");
+
+        assert_eq!(upload.bytes, file);
+        assert_eq!(upload.bytes.capacity(), MAX_UPLOAD_BYTES);
+    }
+
+    #[tokio::test]
+    async fn a_body_without_content_length_reserves_nothing_up_front() {
+        let file = vec![7_u8; 1000];
+
+        let upload = read_request(post(multipart_body(&file), None))
+            .await
+            .expect("upload");
+
+        assert_eq!(upload.bytes, file);
+        assert!(
+            upload.bytes.capacity() < MAX_UPLOAD_BYTES,
+            "capacity {}",
+            upload.bytes.capacity()
+        );
+    }
 }

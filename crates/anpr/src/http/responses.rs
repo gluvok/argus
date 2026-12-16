@@ -14,6 +14,10 @@ use crate::service::RecognizeError;
 
 const TOO_LARGE_MESSAGE: &str = "Request body exceeds the maximum upload size of 20 MiB.";
 const TOO_LARGE_TYPE: &str = "PayloadTooLarge";
+const BUSY_MESSAGE: &str = "Too many uploads are in progress. Try again shortly.";
+const BUSY_TYPE: &str = "ServiceUnavailable";
+const READ_TIMEOUT_MESSAGE: &str = "Timed out waiting for the request body.";
+const READ_TIMEOUT_TYPE: &str = "RequestTimeout";
 /// FastAPI's message for a text value given to an `UploadFile` parameter.
 const NOT_A_FILE_MSG: &str = "Value error, Expected UploadFile, received: <class 'str'>";
 
@@ -47,6 +51,21 @@ pub(crate) async fn method_not_allowed() -> Response {
 
 pub(crate) fn payload_too_large() -> Response {
     api_error(&ApiError::new(413, TOO_LARGE_MESSAGE, TOO_LARGE_TYPE, None))
+}
+
+/// Every body slot is taken (`MAX_CONCURRENT_BODIES`): the client may retry.
+pub(crate) fn too_many_uploads() -> Response {
+    api_error(&ApiError::new(503, BUSY_MESSAGE, BUSY_TYPE, None))
+}
+
+/// The body was not complete within `BODY_READ_TIMEOUT`.
+pub(crate) fn body_read_timeout() -> Response {
+    api_error(&ApiError::new(
+        408,
+        READ_TIMEOUT_MESSAGE,
+        READ_TIMEOUT_TYPE,
+        None,
+    ))
 }
 
 pub(crate) fn upload_error(err: UploadError) -> Response {
