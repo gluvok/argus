@@ -78,10 +78,11 @@ pub fn letterbox_detector(img: &RgbImage) -> Result<LetterboxPrep, ServiceError>
     })
 }
 
-fn rescale_coord(coord: f32, pad: f64, ratio: f64, max_dim: u32) -> i32 {
-    let max_i = i32::try_from(max_dim).unwrap_or(i32::MAX);
-    let val = ((f64::from(coord) - pad) / ratio) as i32;
-    val.clamp(0, max_i)
+/// Undo the letterbox and truncate toward zero, like Python's `int()`.
+///
+/// Not clamped: `padding.py` derives the margins from this raw box and clamps only the padded box.
+fn rescale_coord(coord: f32, pad: f64, ratio: f64) -> i32 {
+    ((f64::from(coord) - pad) / ratio) as i32
 }
 
 /// Run the Fast-ALPR end-to-end plate detector on `img`.
@@ -90,13 +91,14 @@ pub fn detect_plates(
     img: &RgbImage,
 ) -> Result<Vec<PlateDetection>, ServiceError> {
     let prep = letterbox_detector(img)?;
-    let (img_w, img_h) = img.dimensions();
     let input = Tensor::from_array(prep.tensor)
         .map_err(|_| ServiceError::new("Fast-ALPR detector tensor creation failed", 500))?;
     let outputs = session
         .run(inputs!["images" => input])
         .map_err(|_| ServiceError::new("Fast-ALPR detector inference failed", 500))?;
-    let out = outputs["output0"]
+    let out = outputs
+        .get("output0")
+        .ok_or_else(|| ServiceError::new("Fast-ALPR detector output missing", 500))?
         .try_extract_array::<f32>()
         .map_err(|_| ServiceError::new("Fast-ALPR detector output extraction failed", 500))?;
 
@@ -114,16 +116,29 @@ pub fn detect_plates(
         if !conf.is_finite() || conf < DETECTOR_CONF_THRESH {
             continue;
         }
-        let x1 = rescale_coord(out[[row, 1]], prep.pad_x, prep.ratio, img_w);
-        let y1 = rescale_coord(out[[row, 2]], prep.pad_y, prep.ratio, img_h);
-        let x2 = rescale_coord(out[[row, 3]], prep.pad_x, prep.ratio, img_w);
-        let y2 = rescale_coord(out[[row, 4]], prep.pad_y, prep.ratio, img_h);
-        if x2 > x1 && y2 > y1 {
-            detections.push(PlateDetection {
-                bbox: [x1, y1, x2, y2],
-                conf,
-            });
-        }
+        let x1 = rescale_coord(out[[row, 1]], prep.pad_x, prep.ratio);
+        let y1 = rescale_coord(out[[row, 2]], prep.pad_y, prep.ratio);
+        let x2 = rescale_coord(out[[row, 3]], prep.pad_x, prep.ratio);
+        let y2 = rescale_coord(out[[row, 4]], prep.pad_y, prep.ratio);
+        detections.push(PlateDetection {
+            bbox: [x1, y1, x2, y2],
+            conf,
+        });
     }
     Ok(detections)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rescale_coord;
+
+    #[test]
+    fn rescale_truncates_toward_zero_and_keeps_out_of_frame_values() {
+        // (15 - 20) / 2 = -2.5 -> -2 (int() truncation), not clamped to 0.
+        assert_eq!(rescale_coord(15.0, 20.0, 2.0), -2);
+        // (10 - 20) / 0.5 = -20, kept negative.
+        assert_eq!(rescale_coord(10.0, 20.0, 0.5), -20);
+        // (700 - 0) / 0.5 = 1400, kept above any frame width.
+        assert_eq!(rescale_coord(700.0, 0.0, 0.5), 1400);
+    }
 }

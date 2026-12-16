@@ -88,6 +88,28 @@ fn test_fast_alpr_padding_expansion() {
     assert_eq!(clamped, [0, 0, 50, 40]);
 }
 
+/// Hand-derived from `padding.py`: margins come from the raw (unclamped) box, then only the
+/// padded box is clamped to the frame.
+#[test]
+fn test_padding_uses_unclamped_box_for_margins() {
+    // Left edge outside: box_w = 80 -> px = max(10, int(80*0.15)) = 12; box_h = 30 -> py = 5.
+    // x1 = max(0, -30-12) = 0, y1 = 10-5 = 5, x2 = min(100, 50+12) = 62, y2 = 40+5 = 45.
+    // (Clamping the box first would give w = 50, px = 10 and x2 = 60.)
+    assert_eq!(
+        compute_padded_box(100, 100, [-30, 10, 50, 40], 0.15, 0.10),
+        [0, 5, 62, 45]
+    );
+    // Right edge outside: box_w = 60 -> px = 10; py = 5. x2 = min(100, 130+10) = 100.
+    assert_eq!(
+        compute_padded_box(100, 100, [70, 60, 130, 90], 0.15, 0.10),
+        [60, 55, 100, 95]
+    );
+    // Wholly outside the frame: Python slices an empty array; the crop here is empty too.
+    let img = RgbImage::new(100, 100);
+    let crop = compute_padded_crop(&img, [150, 10, 200, 40], 0.15, 0.10);
+    assert_eq!(crop.width(), 0);
+}
+
 #[test]
 fn test_fast_alpr_blank_frame_no_coreml_error() {
     setup_repo_cwd();

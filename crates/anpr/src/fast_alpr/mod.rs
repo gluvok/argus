@@ -5,8 +5,6 @@ pub mod engine;
 pub mod ocr;
 pub mod padding;
 
-use std::cmp::Ordering;
-
 use image::RgbImage;
 
 use crate::api_types::ServiceError;
@@ -45,6 +43,11 @@ pub fn scan_fast_alpr(img: &RgbImage) -> Result<FastAlprScan, ServiceError> {
 
     for det in raw_dets {
         let padded_box = compute_padded_box(w, h, det.bbox, DEFAULT_PAD_X_PCT, DEFAULT_PAD_Y_PCT);
+        // Python would raise on the empty crop (cv2.resize of an empty array); a box that lies
+        // wholly outside the frame carries no plate, so skip it instead of failing the scan.
+        if padded_box[2] <= padded_box[0] || padded_box[3] <= padded_box[1] {
+            continue;
+        }
         let crop = compute_padded_crop(img, det.bbox, DEFAULT_PAD_X_PCT, DEFAULT_PAD_Y_PCT);
         let ocr = engine.with_ocr_session(|sess| recognize_plate_crop(sess, &crop))?;
         if let Some(ref pred) = ocr {
@@ -58,7 +61,7 @@ pub fn scan_fast_alpr(img: &RgbImage) -> Result<FastAlprScan, ServiceError> {
         });
     }
 
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut plates = Vec::new();
     for (_, raw_text) in scored {
         if let Some(plate) = resolve_plate_from_text(&raw_text)

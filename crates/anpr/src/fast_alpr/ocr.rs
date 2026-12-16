@@ -114,7 +114,9 @@ pub fn recognize_plate_crop(
     let outputs = session
         .run(inputs!["input" => input])
         .map_err(|_| ServiceError::new("Fast-ALPR OCR inference failed", 500))?;
-    let plate = outputs["plate"]
+    let plate = outputs
+        .get("plate")
+        .ok_or_else(|| ServiceError::new("Fast-ALPR OCR output missing", 500))?
         .try_extract_array::<f32>()
         .map_err(|_| ServiceError::new("Fast-ALPR OCR output extraction failed", 500))?;
     decode_plate_logits(plate)
