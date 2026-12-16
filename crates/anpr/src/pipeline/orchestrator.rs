@@ -65,7 +65,18 @@ impl Pipeline {
         image: &RgbImage,
         filename: &str,
     ) -> Result<RecognitionResponse, ServiceError> {
-        let start = Instant::now();
+        self.recognize_since(image, filename, Instant::now())
+    }
+
+    /// Run the cascade, timing from `start` instead of from this call. Python
+    /// `recognize_plate_image` starts its clock before decoding the upload, so
+    /// callers that decode first pass the instant taken before the decode.
+    pub fn recognize_since(
+        &self,
+        image: &RgbImage,
+        filename: &str,
+        start: Instant,
+    ) -> Result<RecognitionResponse, ServiceError> {
         let name = sanitize_for_log(filename);
         tracing::info!("[pipeline] Starting ANPR for '{name}'");
         let (plates, human_count) = self.execute_cascade(image)?;

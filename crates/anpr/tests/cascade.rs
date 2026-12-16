@@ -1146,6 +1146,43 @@ fn test_config_other_values_are_false() {
     }
 }
 
+/// pydantic's bool parser also accepts the single letters `t`/`y` (true) and
+/// `f`/`n` (false), case-insensitively (pydantic-core `str_as_bool`).
+#[test]
+fn test_config_pydantic_single_letter_spellings() {
+    for value in ["t", "T", "y", "Y", " t "] {
+        assert!(flag(Some(value)), "{value:?} must enable multi-vehicle OCR");
+    }
+    for value in ["f", "F", "n", "N"] {
+        assert!(
+            !flag(Some(value)),
+            "{value:?} must not enable multi-vehicle OCR"
+        );
+    }
+}
+
+/// `f`/`n` are recognized false spellings, so they must not log the
+/// "unrecognized value" warning that a typo such as `nope` triggers.
+#[test]
+fn test_config_single_letter_false_spellings_are_not_warned() {
+    for value in ["f", "N"] {
+        let lines = capture_logs(|| {
+            assert!(!flag(Some(value)));
+        });
+        assert!(
+            !lines.iter().any(|line| line.contains("unrecognized")),
+            "{value:?} was reported as unrecognized: {lines:?}"
+        );
+    }
+    let lines = capture_logs(|| {
+        assert!(!flag(Some("nope")));
+    });
+    assert!(
+        lines.iter().any(|line| line.contains("unrecognized")),
+        "a typo must still be reported: {lines:?}"
+    );
+}
+
 #[test]
 fn test_config_new_sets_flag() {
     assert!(Config::new(true).enable_multi_vehicle_ocr);
@@ -1428,4 +1465,44 @@ fn test_detector_failure_message_does_not_leak_internals() {
 
     assert_eq!(err.message, "An internal server error occurred.");
     assert_eq!(err.status_code, 500);
+}
+
+// --- Decode-inclusive timing (A9 review) -------------------------------------------
+
+/// Python `recognize_plate_image` starts its clock before decoding, so the
+/// reported time includes decode. `recognize_since` takes that earlier start:
+/// with instant mocks, the elapsed time can only come from the 120 ms the
+/// caller spent before the cascade began.
+#[test]
+fn test_recognize_since_counts_time_before_the_cascade() {
+    let detector = MockDetector::new(vec![], 0);
+    let fast = Mock::sequence(vec![strings_ok(&["MH12AB1234"])]);
+    let pipeline = build(&detector, &fast, &Mock::empty(), false);
+    let start = std::time::Instant::now()
+        .checked_sub(Duration::from_millis(120))
+        .expect("monotonic clock is past 120 ms");
+
+    let resp = pipeline
+        .recognize_since(&frame(), "decode_first.jpg", start)
+        .unwrap();
+
+    assert_eq!(plates(&resp), ["MH12AB1234"]);
+    assert!(
+        resp.execution_time_ms >= 120.0 && resp.execution_time_ms < 5000.0,
+        "elapsed {} must include the 120 ms before the cascade",
+        resp.execution_time_ms
+    );
+    assert!((resp.results[0].execution_time_ms - resp.execution_time_ms).abs() < f64::EPSILON);
+}
+
+/// `recognize_named` keeps timing from its own call: with instant mocks the
+/// cascade takes far less than the 120 ms offset used above.
+#[test]
+fn test_recognize_named_times_from_its_own_call() {
+    let detector = MockDetector::new(vec![], 0);
+    let pipeline = build(&detector, &Mock::empty(), &Mock::empty(), false);
+
+    let resp = pipeline.recognize_named(&frame(), "now.jpg").unwrap();
+
+    assert!(resp.execution_time_ms < 120.0, "{}", resp.execution_time_ms);
 }

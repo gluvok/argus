@@ -1,23 +1,16 @@
-//! Argus binary. Skeleton (Task 0.2): logging, panic hook, model warm-up and
-//! `GET /health` on 127.0.0.1:8000. Tasks A10/B10 replace the routing and wiring.
+//! Argus binary: logging, panic hook, non-fatal model warm-up and the ANPR
+//! service (`GET /`, `GET /health`, `POST /recognize`) on 127.0.0.1:8000
+//! (Task A10). B10 adds the hermes wiring and the console/captive listeners.
 
-use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    panic::PanicHookInfo,
-    process::ExitCode,
-};
+use std::{panic::PanicHookInfo, process::ExitCode};
 
-use axum::{Json, Router, http::HeaderName, routing::get};
-use serde::Serialize;
+use anpr::http::{BIND_ADDR, SERVICE_NAME, VERSION};
+use anpr::service::{AnprService, warm_up_models};
+use axum::{Router, http::HeaderName};
 use tower_http::sensitive_headers::SetSensitiveHeadersLayer;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 use tracing_subscriber::{EnvFilter, filter::Directive};
 
-/// Loopback only: the service is never exposed on another interface.
-const BIND_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8000);
-const SERVICE_NAME: &str = "Argus ANPR Microservice";
-const VERSION: &str = "dev";
-const WARM_UP_MODEL: &str = "yolo26n";
 /// ONNX Runtime logs every graph transform at info; RUST_LOG can raise it.
 const DEFAULT_LOG_FILTER: &str = "info,ort=warn";
 /// Header values are redacted (`Sensitive`) wherever a header map is
@@ -37,26 +30,17 @@ const CAPPED_TARGETS: [&str; 5] = [
 #[cfg(debug_assertions)]
 const DEBUG_PANIC_ENV: &str = "ARGUS_DEBUG_PANIC";
 
-#[derive(Serialize)]
-struct Health {
-    status: &'static str,
-    service: &'static str,
-    version: &'static str,
-}
-
-async fn health() -> Json<Health> {
-    Json(Health {
-        status: "healthy",
-        service: SERVICE_NAME,
-        version: VERSION,
-    })
-}
-
-fn router() -> Router {
+/// Layers every listener shares: header values marked sensitive (redacted
+/// wherever a header map is formatted).
+fn with_common_layers(router: Router) -> Router {
     let sensitive = SENSITIVE_HEADERS.map(HeaderName::from_static);
-    Router::new()
-        .route("/health", get(health))
-        .layer(SetSensitiveHeadersLayer::new(sensitive))
+    router.layer(SetSensitiveHeadersLayer::new(sensitive))
+}
+
+/// The `:8000` ANPR listener. It carries no `/api/*` routes; console and
+/// captive listeners get their own routers (B10/C1/C4), never this one.
+fn router(service: AnprService) -> Router {
+    with_common_layers(anpr::http::router(service))
 }
 
 fn init_logging() {
@@ -91,16 +75,12 @@ fn install_panic_hook() {
     }));
 }
 
-/// Non-fatal, as in Python: the server starts even if a model fails to load.
+/// Non-fatal, as in Python's lifespan: the server starts even if a model
+/// fails to load; `warm_up_models` logs which engines failed.
 async fn warm_up() {
-    match tokio::task::spawn_blocking(|| anpr::models::load_verified(WARM_UP_MODEL)).await {
-        Ok(Ok(_session)) => info!(model = WARM_UP_MODEL, "model warm-up succeeded"),
-        Ok(Err(err)) => {
-            warn!(model = WARM_UP_MODEL, error = %err, "model warm-up failed; continuing")
-        }
-        Err(err) => {
-            error!(model = WARM_UP_MODEL, error = %err, "model warm-up task failed; continuing")
-        }
+    info!("Starting {SERVICE_NAME} v{VERSION}...");
+    if let Err(err) = tokio::task::spawn_blocking(warm_up_models).await {
+        error!(error = %err, "model warm-up failed: task did not finish; continuing");
     }
 }
 
@@ -135,10 +115,10 @@ async fn shutdown_signal() {
     }
 }
 
-async fn serve() -> std::io::Result<()> {
+async fn serve(service: AnprService) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(BIND_ADDR).await?;
     info!(addr = %BIND_ADDR, "listening");
-    axum::serve(listener, router())
+    axum::serve(listener, router(service))
         .with_graceful_shutdown(shutdown_signal())
         .await
 }
@@ -150,7 +130,7 @@ async fn main() -> ExitCode {
     warm_up().await;
     #[cfg(debug_assertions)]
     debug_panic_if_requested();
-    match serve().await {
+    match serve(AnprService::production()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             error!(error = %err, "server failed");
@@ -163,20 +143,82 @@ async fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn health_body_matches_the_python_contract_byte_for_byte() {
-        let Json(body) = health().await;
-        let json = serde_json::to_string(&body).expect("serialises");
-        assert_eq!(
-            json,
-            r#"{"status":"healthy","service":"Argus ANPR Microservice","version":"dev"}"#
-        );
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    use anpr::config::Config;
+    use anpr::pipeline::Pipeline;
+
+    const ORIGIN: &str = "http://x.example";
+
+    async fn spawn(router: Router) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("local addr");
+        tokio::spawn(async move { axum::serve(listener, router).await.expect("serve") });
+        addr
+    }
+
+    /// Stand-ins for the console (:8080) and captive (:80) routers until
+    /// B10/C1/C4 land: they share only the common layers.
+    fn stub_router() -> Router {
+        with_common_layers(Router::new())
+    }
+
+    fn anpr_router() -> Router {
+        router(AnprService::new(Pipeline::production(Config::new(false))))
+    }
+
+    async fn send(addr: SocketAddr, method: reqwest::Method, path: &str) -> reqwest::Response {
+        reqwest::Client::new()
+            .request(method, format!("http://{addr}{path}"))
+            .header("Origin", ORIGIN)
+            .send()
+            .await
+            .expect("request")
     }
 
     #[test]
     fn binds_loopback_port_8000_only() {
         assert!(BIND_ADDR.ip().is_loopback());
+        assert!(!BIND_ADDR.ip().is_unspecified());
         assert_eq!(BIND_ADDR.port(), 8000);
+    }
+
+    #[tokio::test]
+    async fn recognize_is_absent_from_the_console_and_captive_stubs() {
+        for stub in [spawn(stub_router()).await, spawn(stub_router()).await] {
+            let recognize = send(stub, reqwest::Method::POST, "/recognize").await;
+            assert_eq!(recognize.status(), 404);
+            assert!(
+                recognize
+                    .headers()
+                    .get("access-control-allow-origin")
+                    .is_none(),
+                "CORS leaked onto a non-ANPR listener"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn api_routes_are_absent_from_the_anpr_listener() {
+        let addr = spawn(anpr_router()).await;
+
+        let api = send(addr, reqwest::Method::GET, "/api/status").await;
+        let health = send(addr, reqwest::Method::GET, "/health").await;
+
+        assert_eq!(api.status(), 404);
+        assert_eq!(
+            api.headers()
+                .get("access-control-allow-origin")
+                .map(|v| v.as_bytes()),
+            Some(&b"*"[..])
+        );
+        assert_eq!(api.text().await.expect("body"), r#"{"detail":"Not Found"}"#);
+        assert_eq!(
+            health.text().await.expect("body"),
+            r#"{"status":"healthy","service":"Argus ANPR Microservice","version":"dev"}"#
+        );
     }
 
     #[test]
