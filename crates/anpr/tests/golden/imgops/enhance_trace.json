@@ -5,7 +5,7 @@
     "machine": "aarch64",
     "python": "3.14.11",
     "recorder": "tools/oracle/record_argus.py",
-    "recorder_sha256": "f7fea9691bc4ed93dff893c4348c4fb58690c21dde1dfaef7acca0d9b74de600",
+    "recorder_sha256": "00c125febbccecbe3d27e3a9158d6a3bdb87d156861bfd81a8bdc32443287231",
     "tests_tree_sha": "4cb7ad297a43f069529d8afd74a2f0a748c464e8",
     "versions": {
       "fast-alpr": "0.4.0",
