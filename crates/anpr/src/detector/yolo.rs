@@ -41,7 +41,12 @@ pub struct DetectionResult {
 /// Geometry recorded during 640x640 letterboxing for rescaling boxes back.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LetterboxMeta {
+    /// Uniform letterbox scale `min(640 / h, 640 / w)` used to size the resize.
     pub gain: f64,
+    /// Effective x scale after rounding, `new_w / orig_w` (ultralytics `gain_x`).
+    pub gain_x: f64,
+    /// Effective y scale after rounding, `new_h / orig_h` (ultralytics `gain_y`).
+    pub gain_y: f64,
     pub pad_x: f64,
     pub pad_y: f64,
     pub orig_w: u32,
@@ -141,6 +146,8 @@ pub fn letterbox_640(image: &RgbImage) -> Result<(Array4<f32>, LetterboxMeta), D
     let tensor = fill_letterbox_tensor(src, side as usize, left as usize, top as usize);
     let meta = LetterboxMeta {
         gain,
+        gain_x: f64::from(new_w) / f64::from(orig_w),
+        gain_y: f64::from(new_h) / f64::from(orig_h),
         pad_x: f64::from(left),
         pad_y: f64::from(top),
         orig_w,
@@ -280,15 +287,17 @@ fn agnostic_nms(
     kept
 }
 
+/// ultralytics 8.4 `ops.scale_boxes`: subtract the pad, then divide x by
+/// `gain_x` and y by `gain_y` (each side's rounded resize ratio), then clip.
 fn rescale_detections(kept: &[RawDetection], meta: LetterboxMeta) -> Vec<RawDetection> {
     let max_w = f64::from(meta.orig_w);
     let max_h = f64::from(meta.orig_h);
     kept.iter()
         .map(|d| {
-            let x1 = ((f64::from(d.xyxy[0]) - meta.pad_x) / meta.gain).clamp(0.0, max_w) as f32;
-            let y1 = ((f64::from(d.xyxy[1]) - meta.pad_y) / meta.gain).clamp(0.0, max_h) as f32;
-            let x2 = ((f64::from(d.xyxy[2]) - meta.pad_x) / meta.gain).clamp(0.0, max_w) as f32;
-            let y2 = ((f64::from(d.xyxy[3]) - meta.pad_y) / meta.gain).clamp(0.0, max_h) as f32;
+            let x1 = ((f64::from(d.xyxy[0]) - meta.pad_x) / meta.gain_x).clamp(0.0, max_w) as f32;
+            let y1 = ((f64::from(d.xyxy[1]) - meta.pad_y) / meta.gain_y).clamp(0.0, max_h) as f32;
+            let x2 = ((f64::from(d.xyxy[2]) - meta.pad_x) / meta.gain_x).clamp(0.0, max_w) as f32;
+            let y2 = ((f64::from(d.xyxy[3]) - meta.pad_y) / meta.gain_y).clamp(0.0, max_h) as f32;
             RawDetection {
                 cls: d.cls,
                 conf: d.conf,
@@ -384,5 +393,46 @@ impl VehicleDetector {
             vehicles,
             human_count,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use image::RgbImage;
+    use ndarray::{ArrayD, IxDyn};
+
+    use super::{letterbox_640, postprocess_yolo_output};
+
+    /// Top raw anchor (8148, class 7 truck) of `yolo26n.onnx` on the 640x640
+    /// letterbox of `tests/images/45.jpg` (672x659), as `cx, cy, w, h, conf`,
+    /// printed by Python onnxruntime 1.32 in the oracle image.
+    const ANCHOR_45: [f32; 5] = [258.7857, 283.9683, 436.1954, 467.2902, 0.893_098];
+    /// `golden/detections.json` `45.jpg` raw `xyxy` (ultralytics 8.4.216 `scale_boxes`).
+    const GOLDEN_45_XYXY: [f64; 4] = [42.722_645, 46.511_108, 500.727_325, 536.868_591];
+    const TRUCK: usize = 7;
+    const ANCHOR_ROUNDING_PX: f64 = 1e-3;
+
+    /// ultralytics rescales x by `new_w / orig_w` and y by `new_h / orig_h`
+    /// (640/672 and 628/659 here), not by one uniform letterbox gain.
+    #[test]
+    fn rescale_uses_per_axis_gain_like_ultralytics_scale_boxes() {
+        let (_, meta) = letterbox_640(&RgbImage::new(672, 659)).expect("letterbox");
+        let mut output = ArrayD::<f32>::zeros(IxDyn(&[1, 84, 1]));
+        for (row, value) in ANCHOR_45[..4].iter().enumerate() {
+            output[[0, row, 0]] = *value;
+        }
+        output[[0, 4 + TRUCK, 0]] = ANCHOR_45[4];
+
+        let detections = postprocess_yolo_output(output.view(), meta, 0.3).expect("postprocess");
+
+        assert_eq!(detections.len(), 1);
+        assert_eq!(detections[0].cls, TRUCK);
+        for (got, want) in detections[0].xyxy.iter().zip(GOLDEN_45_XYXY) {
+            assert!(
+                (f64::from(*got) - want).abs() < ANCHOR_ROUNDING_PX,
+                "xyxy {:?} vs golden {GOLDEN_45_XYXY:?}",
+                detections[0].xyxy
+            );
+        }
     }
 }
