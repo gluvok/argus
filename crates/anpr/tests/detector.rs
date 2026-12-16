@@ -19,10 +19,6 @@ use serde::Deserialize;
 
 const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const COORD_TOLERANCE_PX: i32 = 2;
-/// `3.jpg` and `11.jpg` are byte-identical JPEGs where two overlapping truck
-/// anchors sit at ~0.37 conf within 0.0016 of each other; `zune-jpeg` vs
-/// `libjpeg-turbo` decode rounding flips their order (see `tests/decode.rs`).
-const KNOWN_DECODE_TIE_FLIPS: &[&str] = &["3.jpg", "11.jpg"];
 
 #[derive(Deserialize)]
 struct GoldenDoc {
@@ -588,19 +584,13 @@ fn test_real_yolo26n_oracle_all_57_images() {
     let detector = VehicleDetector::new();
     assert!(detector.warm_up(), "yolo26n warm_up must succeed");
 
-    let mut coord_outliers = Vec::new();
-    for (name, entry) in &golden.images {
-        if let Some(msg) = check_image_matches_oracle(name, &detector, entry) {
-            println!("KNOWN_DECODE_TIE_FLIP: {msg}");
-            assert!(
-                KNOWN_DECODE_TIE_FLIPS.contains(&name.as_str()),
-                "unexpected oracle mismatch: {msg}"
-            );
-            coord_outliers.push(name.clone());
-        }
-    }
+    let mismatches: Vec<String> = golden
+        .images
+        .iter()
+        .filter_map(|(name, entry)| check_image_matches_oracle(name, &detector, entry))
+        .collect();
+    assert!(mismatches.is_empty(), "oracle mismatches: {mismatches:#?}");
     println!(
-        "57-image oracle summary: 57/57 classes+count+human_count exact; {}/57 coords within +/-{COORD_TOLERANCE_PX} px (known zune-jpeg tie-flip: {coord_outliers:?})",
-        golden.images.len() - coord_outliers.len()
+        "57-image oracle summary: 57/57 classes+count+human_count exact; 57/57 coords within +/-{COORD_TOLERANCE_PX} px"
     );
 }

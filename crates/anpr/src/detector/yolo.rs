@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use tracing::warn;
 
 use crate::image_input::make_dummy_frame;
-use crate::imgops::resize_linear_rgb;
+use crate::imgops::{ChannelOrder, resize_linear_rgb_ordered};
 use crate::models::load_verified;
 
 use super::DetectorError;
@@ -132,7 +132,9 @@ pub fn letterbox_640(image: &RgbImage) -> Result<(Array4<f32>, LetterboxMeta), D
     let src = if new_w == orig_w && new_h == orig_h {
         image
     } else {
-        resized_buf = resize_linear_rgb(image, new_w, new_h)?;
+        // ultralytics LetterBox resizes the BGR buffer; cv2 aarch64 output
+        // depends on channel order (golden resize_real stage letterbox640).
+        resized_buf = resize_linear_rgb_ordered(image, new_w, new_h, ChannelOrder::Bgr)?;
         &resized_buf
     };
 
