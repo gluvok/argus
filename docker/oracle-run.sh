@@ -87,9 +87,9 @@ argus_record() {
   # Network NONE. Writable: the golden dir (/out), scratch, and tmpfs /work + /tmp.
   # /work is the cwd the app expects: yolo26n_openvino_model next to a writable .cache.
   mkdir -p "$GOLDEN" "$SCRATCH/home"
-  local sha tree
-  sha="$(git -C "$REPO" rev-parse HEAD)"
-  tree="$(git -C "$REPO" rev-parse HEAD:app)"
+  local app_tree tests_tree
+  app_tree="$(git -C "$REPO" rev-parse HEAD:app)"
+  tests_tree="$(git -C "$REPO" rev-parse HEAD:tests)"
   # shellcheck disable=SC2086  # ORACLE_RECORD_ARGS is a space-separated flag list
   docker run "${ARGUS_BASE[@]}" \
     --network none \
@@ -102,8 +102,8 @@ argus_record() {
     --env YOLO_AUTOINSTALL=False \
     --env YOLO_OFFLINE=1 \
     --env YOLO_VERBOSE=False \
-    --env "ARGUS_GIT_SHA=${sha}" \
-    --env "ARGUS_APP_TREE_SHA=${tree}" \
+    --env "ARGUS_APP_TREE_SHA=${app_tree}" \
+    --env "ARGUS_TESTS_TREE_SHA=${tests_tree}" \
     --workdir /work \
     "$IMAGE" python -I /src/tools/oracle/record_argus.py \
       --src /src --manifest /src/models/manifest.toml --scratch /scratch --out /out ${ORACLE_RECORD_ARGS:-}

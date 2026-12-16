@@ -1,7 +1,11 @@
 //! Upload validation and single-pass, EXIF-oriented decode (Task A3).
+//!
+//! JPEG/MPO decode through libjpeg-turbo (`jpeg`, Task X1) so pixels match
+//! Pillow bit for bit; PNG, WEBP and BMP decode through the `image` crate.
 
 pub mod constants;
 pub mod error;
+mod jpeg;
 
 use std::fs;
 use std::io::Cursor;
@@ -41,7 +45,7 @@ pub fn decode_image(bytes: &[u8], content_type: Option<&str>) -> Result<RgbImage
         )));
     }
 
-    decode_with_limits(reader, "Uploaded file is not a valid image")
+    decode_with_limits(reader, bytes, "Uploaded file is not a valid image")
 }
 
 /// Decode polymorphic raw image bytes (without upload MIME validation) into an
@@ -65,7 +69,7 @@ pub fn load_rgb_bytes(bytes: &[u8]) -> Result<RgbImage, InvalidImage> {
         ));
     }
 
-    decode_with_limits(reader, "Could not decode uploaded image")
+    decode_with_limits(reader, bytes, "Could not decode uploaded image")
 }
 
 /// Read an image file from `path` (closing the handle before decoding) and return
@@ -166,7 +170,32 @@ fn format_label(format: ImageFormat) -> &'static str {
     }
 }
 
+/// Route JPEG to libjpeg-turbo and every other format to the `image` crate.
 fn decode_with_limits(
+    reader: ImageReader<Cursor<&[u8]>>,
+    bytes: &[u8],
+    error_prefix: &str,
+) -> Result<RgbImage, InvalidImage> {
+    if reader.format() == Some(ImageFormat::Jpeg)
+        && let Some(rgb) = jpeg::decode(bytes, error_prefix)?
+    {
+        return Ok(rgb);
+    }
+    decode_with_image_crate(reader, error_prefix)
+}
+
+/// Reject images over [`MAX_IMAGE_PIXELS`] from their declared dimensions alone.
+pub(crate) fn check_pixel_budget(width: u32, height: u32) -> Result<(), InvalidImage> {
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    if pixels > MAX_IMAGE_PIXELS {
+        return Err(InvalidImage::new(format!(
+            "Image dimensions exceed permitted budget: {width}x{height} ({pixels} pixels) exceeds maximum of {MAX_IMAGE_PIXELS} pixels."
+        )));
+    }
+    Ok(())
+}
+
+fn decode_with_image_crate(
     mut reader: ImageReader<Cursor<&[u8]>>,
     error_prefix: &str,
 ) -> Result<RgbImage, InvalidImage> {
@@ -178,12 +207,7 @@ fn decode_with_limits(
         .map_err(|err| map_image_error(&err, error_prefix))?;
 
     let (width, height) = decoder.dimensions();
-    let pixels = u64::from(width).saturating_mul(u64::from(height));
-    if pixels > MAX_IMAGE_PIXELS {
-        return Err(InvalidImage::new(format!(
-            "Image dimensions exceed permitted budget: {width}x{height} ({pixels} pixels) exceeds maximum of {MAX_IMAGE_PIXELS} pixels."
-        )));
-    }
+    check_pixel_budget(width, height)?;
 
     limits
         .reserve(decoder.total_bytes())

@@ -18,8 +18,9 @@ pub use filters::{
     subtract_saturating,
 };
 pub use resize::{
-    resize_cubic, resize_cubic_gray, resize_cubic_rgb, resize_cubic_rgb_scale, resize_cubic_scale,
-    resize_linear, resize_linear_gray, resize_linear_rgb, resize_linear_scale, scaled_dims,
+    ChannelOrder, resize_cubic, resize_cubic_gray, resize_cubic_rgb, resize_cubic_rgb_scale,
+    resize_cubic_scale, resize_linear, resize_linear_gray, resize_linear_rgb,
+    resize_linear_rgb_ordered, resize_linear_scale, scaled_dims, swap_rb,
 };
 
 /// Enhances low-contrast plate crops via bicubic upscaling, CLAHE, blackhat subtraction,
