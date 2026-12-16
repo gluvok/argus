@@ -1,0 +1,6 @@
+[toolchain]
+# Exact stable pin (ort 2.0.0-rc.15 needs >= 1.92). Must match the
+# rust:<version>-trixie base image in docker/Dockerfile.
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

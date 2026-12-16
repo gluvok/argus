@@ -1,0 +1,28 @@
+{
+  "_meta": {
+    "app_tree_sha": "f09835392581bf626cbedf53211498e388fbd0a3",
+    "floats": "rounded to 6 dp",
+    "image": "2.jpg",
+    "machine": "aarch64",
+    "python": "3.14.11",
+    "recorder": "tools/oracle/record_argus.py",
+    "recorder_sha256": "00c125febbccecbe3d27e3a9158d6a3bdb87d156861bfd81a8bdc32443287231",
+    "status_code": 200,
+    "tests_tree_sha": "4cb7ad297a43f069529d8afd74a2f0a748c464e8",
+    "versions": {
+      "fast-alpr": "0.4.0",
+      "fast-plate-ocr": "1.1.0",
+      "fastapi": "0.165.0",
+      "numpy": "2.5.5",
+      "onnxruntime": "1.32.0",
+      "open-image-models": "0.6.0",
+      "opencv-python-headless": "5.1.0.95",
+      "openvino": "2026.4.1",
+      "pillow": "13.0.0",
+      "rapidocr": "3.10.0",
+      "ultralytics": "8.4.216"
+    }
+  },
+  "human_count": 1,
+  "results": [{"plate": "RJ09GA0165", "vehicle_box": [84, 198, 655, 930]}]
+}

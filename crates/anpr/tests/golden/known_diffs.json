@@ -1,0 +1,4 @@
+{
+  "_doc": "Accepted /recognize parity diffs vs golden/recognize (crates/anpr/tests/parity.rs). At most 3 entries, each {image, field (plates|human_count|vehicle_box), expected, got, root_cause, evidence}; a mismatch is accepted only if image, field, expected and got all match an entry.",
+  "diffs": []
+}

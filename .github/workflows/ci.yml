@@ -32,3 +32,44 @@ jobs:
 
       - name: Run Pytest Suite
         run: uv run pytest
+
+  rust:
+    name: Rust (arm64 Docker) - fmt, clippy, test, glibc floor, deny, gitleaks
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks scans the full history
+
+      - name: Build Toolchain Image
+        run: docker build --platform linux/arm64 -f docker/Dockerfile --target test -t argus-build:dev .
+
+      # Third-party models are not committed (models/ is gitignored except the
+      # manifest and yolo26n.onnx). The script needs python3 >= 3.11 (tomllib),
+      # curl and sha256sum, all on the runner image; it checks every download
+      # against the manifest sha256 and docker/verify.sh refuses to run without them.
+      - name: Fetch Models (https, sha256-pinned)
+        run: scripts/fetch-models.sh
+
+      - name: Format, Lint and Test (V)
+        run: docker/run.sh docker/verify.sh
+
+      - name: Release Build
+        run: docker/run.sh cargo build --locked --release
+
+      - name: Glibc Floor (<= 2.41, Raspberry Pi OS Trixie)
+        run: docker/run.sh docker/check-glibc.sh target/release/argus
+
+      - name: Dependency Policy (cargo-deny, pinned in the toolchain image)
+        run: docker/run.sh cargo deny --locked check advisories bans sources
+
+      - name: Secret Scan (gitleaks, image pinned by digest)
+        run: >-
+          docker run --rm
+          --mount "type=bind,source=${{ github.workspace }},target=/repo"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --redact --verbose --gitleaks-ignore-path /repo/docker/gitleaks.ignore /repo

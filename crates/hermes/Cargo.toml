@@ -1,0 +1,39 @@
+[package]
+name = "hermes"
+description = "Hermes weighbridge: scale, stability, sessions, cameras, Janus upload, console, Wi-Fi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# MUST NOT depend on `ort` (or on `anpr`): ANPR is reached only through the
+# in-process `PlateReader` trait, so hermes tests stay free of ONNX Runtime.
+[dependencies]
+axum.workspace = true
+gpiocdev.workspace = true
+image.workspace = true
+parking_lot.workspace = true
+percent-encoding.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serialport.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true

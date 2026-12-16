@@ -1,0 +1,23 @@
+# cargo-deny policy. CI runs: cargo deny --locked check advisories bans sources
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+# Unmaintained/unsound/vulnerability advisories all fail the check.
+ignore = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+workspace-default-features = "allow"
+external-default-features = "allow"
+
+[sources]
+# crates.io only: no git dependencies, no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

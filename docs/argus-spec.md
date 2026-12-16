@@ -93,6 +93,8 @@ Source: `app/api/errors.py`, `app/core/exceptions.py`. Every Argus-handled error
 |---|---|---|---|
 | 400 | `InvalidImageError` | disallowed `Content-Type`; empty body; Pillow format not JPEG/PNG/WEBP/BMP (multi-picture JPEGs, which Pillow reports as MPO, are accepted); bytes not decodable; Pillow `DecompressionBombError` | No — fix input |
 | 422 | `RequestValidationError` | `file` part missing / malformed multipart; `details` = FastAPI `exc.errors()` list | No |
+| 408 | `RequestTimeout` | Rust service only (§4): the upload body was not complete within 60 s | Yes, check the link first |
+| 503 | `ServiceUnavailable` | Rust service only (§4): 8 uploads are already in progress | Yes, with backoff |
 | 500 | `ContractViolation` | internal `require`/`ensure` invariant failed; `details` = violation message string | Maybe once |
 | 500 | `InternalServerError` | any other unhandled exception (for example a YOLO failure in Stage 1). **A Fast-ALPR failure in tier 1 or 2 is not a 500:** it is logged at `ERROR` and the cascade falls back to RapidOCR, so the `200` still carries `human_count` | Yes, with backoff |
 | 500 | `ANPRServiceError` | base domain error (not raised directly today) | Yes |
@@ -207,6 +209,7 @@ Not supported: BH-series (`22BH1234AA`), temporary/trade, diplomatic, and non-In
 ## 4. Concurrency & capacity
 
 - `MAX_CONCURRENT_INFERENCES = 4`: one process-wide `asyncio.Semaphore`. Excess requests wait (no 429, no Argus-side timeout). Consumers should set their own client timeout and avoid deep queues; one in-flight request per camera trigger is the intended pattern.
+- The Rust service (`crates/argus`, replaces this one at cutover) does not queue without bound. It holds at most 8 uploads at once (`MAX_CONCURRENT_BODIES`), counted from the first body byte until the reply, and answers the next one at once with 503 `ServiceUnavailable`. A body that is not complete within 60 s (`BODY_READ_TIMEOUT`, a total deadline, not an idle one) gets 408 `RequestTimeout`. Both use the §2 error body.
 - Work runs in AnyIO worker threads (`asyncer.asyncify`). YOLO and RapidOCR are each serialised by a lock, so parallel requests mainly overlap on decode and Fast-ALPR.
 - Single uvicorn worker (`fastapi run`, no `--workers`). Models are lazy singletons, warmed at startup with blank frames (640×640 YOLO, 128×64 OCR engines).
 
