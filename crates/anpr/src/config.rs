@@ -40,11 +40,12 @@ impl Config {
     }
 }
 
-const TRUTHY: [&str; 4] = ["1", "true", "yes", "on"];
-const FALSY: [&str; 5] = ["", "0", "false", "no", "off"];
+/// pydantic's bool spellings (pydantic-core `str_as_bool`).
+const TRUTHY: [&str; 6] = ["1", "t", "true", "y", "yes", "on"];
+const FALSY: [&str; 7] = ["", "0", "f", "false", "n", "no", "off"];
 
-/// `1|true|yes|on` (case-insensitive, surrounding whitespace ignored) enable
-/// the flag. Anything else disables it; an unrecognized value is logged so a
+/// `1|t|true|y|yes|on` (case-insensitive, surrounding whitespace ignored)
+/// enable the flag. Anything else disables it; an unrecognized value is logged so a
 /// typo does not silently change behavior.
 fn parse_flag(raw: &str) -> bool {
     let value = raw.trim().to_ascii_lowercase();
