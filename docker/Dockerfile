@@ -82,7 +82,12 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin argus
 COPY --from=release /usr/local/bin/argus /usr/local/bin/argus
-COPY models/ /opt/argus/models/
+# The source files may be 0600 (mktemp) and the process runs as uid 10001, so the
+# models must be world-readable. `a=rX`, not `0444`: with an octal mode BuildKit
+# also strips the x bit from the directories, which then cannot be entered.
+# (Symbolic modes need a recent Dockerfile frontend; the `syntax=docker/dockerfile:1`
+# line at the top pulls the current 1.x one, as `RUN --mount` above already needs.)
+COPY --chmod=a=rX models/ /opt/argus/models/
 WORKDIR /opt/argus
 ENV ARGUS_MODELS_DIR=/opt/argus/models
 USER argus

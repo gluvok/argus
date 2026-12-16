@@ -23,20 +23,23 @@
 //!
 //! Measured with the ignored `measure_max_image_peak_rss` test in
 //! `tests/decode.rs` (fresh process, debug test build, Docker linux/arm64, one
-//! 8192x8192 = 67,108,864 px JPEG decode, `VmHWM` includes the input file bytes):
+//! 5000x5000 = 25,000,000 px JPEG decode, `VmHWM` includes the input file bytes):
 //!
 //! | input | file | peak RSS |
 //! |---|---|---|
-//! | baseline JPEG | 72.2 MiB | 273 MiB |
-//! | progressive JPEG | 59.2 MiB | 644 MiB |
+//! | baseline JPEG | 23.7 MiB | 104 MiB |
+//! | progressive JPEG | 19.3 MiB | 242 MiB |
 //!
-//! The 192 MiB RGB output buffer is the floor. A progressive file adds libjpeg's
+//! The 71.5 MiB RGB output buffer is the floor. A progressive file adds libjpeg's
 //! DCT coefficient arrays (about 2x the pixel buffer at 4:2:0), and an EXIF
-//! rotation (orientations 5 to 8) transiently adds one more 192 MiB buffer while
-//! the pixels are turned, so the worst case is about 836 MiB per request.
-//! Four concurrent worst-case decodes are about 3.3 GiB, which leaves little of a
-//! 4 GB Pi for the models; four baseline, unrotated decodes are about 1.1 GiB.
-//! The 64 MiPx cap and a 4-way bound on concurrent decodes (the Python service's
+//! rotation (orientations 5 to 8) transiently adds one more 71.5 MiB buffer while
+//! the pixels are turned, so the worst case is about 314 MiB per request.
+//! Four concurrent worst-case decodes are about 1.2 GiB; four baseline, unrotated
+//! decodes are about 0.4 GiB. These are the decode alone: Gate B measured the
+//! full pipeline (decode, resize, CLAHE, OCR crops) at 2.04 GiB peak for four
+//! concurrent 6000x4000 requests, against 3.79 GiB for four 8192x8192 requests
+//! under the previous 64 MiPx cap, which did not fit a 4 GB Pi. The 25 MPx cap
+//! and a 4-way bound on concurrent decodes (the Python service's
 //! `MAX_CONCURRENT_INFERENCES`) are what keep this inside the device, so a larger
 //! cap or a higher concurrency needs these numbers redone.
 

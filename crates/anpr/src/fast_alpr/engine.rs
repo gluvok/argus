@@ -17,7 +17,6 @@ const OCR_MODEL_NAME: &str = "fast_alpr_plate_ocr";
 pub struct FastAlprEngine {
     detector: Mutex<Session>,
     ocr: Mutex<Session>,
-    ocr_uint8_verified: bool,
 }
 
 static ENGINE: OnceLock<FastAlprEngine> = OnceLock::new();
@@ -34,14 +33,7 @@ impl FastAlprEngine {
         Ok(Self {
             detector: Mutex::new(detector),
             ocr: Mutex::new(ocr),
-            ocr_uint8_verified: true,
         })
-    }
-
-    /// Whether the OCR session's `uint8` input dtype was verified at load time.
-    #[must_use]
-    pub fn ocr_input_is_uint8(&self) -> bool {
-        self.ocr_uint8_verified
     }
 
     /// Acquire the detector session lock, run `f`, and release the lock.

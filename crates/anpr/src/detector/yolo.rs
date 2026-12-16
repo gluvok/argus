@@ -73,14 +73,6 @@ impl OrtYoloBackend {
         Self { session: None }
     }
 
-    /// Eagerly load and verify `yolo26n` via `anpr::models::load_verified`.
-    pub fn from_loaded() -> Result<Self, DetectorError> {
-        let session = load_verified("yolo26n")?;
-        Ok(Self {
-            session: Some(session),
-        })
-    }
-
     fn session_mut(&mut self) -> Result<&mut Session, DetectorError> {
         if self.session.is_none() {
             self.session = Some(load_verified("yolo26n")?);

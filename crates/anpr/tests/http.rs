@@ -2,8 +2,8 @@
 //! `tests/test_api_recognition.py`, `tests/test_concurrency_stress.py` and the
 //! warm-up cases of `tests/test_hardening.py`, plus the Security revision 1
 //! cases (upload cap, multipart field caps, permit held across the caller
-//! timeout, panic isolation, 404/405 bodies, router isolation, bind guard) and
-//! decode-inclusive timing.
+//! timeout, panic isolation, 404/405 bodies, router isolation, bind guard), the
+//! body slots and body read timeout, and an execution time that excludes decode.
 //!
 //! Expected bodies are literals recorded from the Python service (FastAPI
 //! 0.165, Starlette 1.10) in the oracle image, not values recomputed by the
@@ -19,7 +19,10 @@ use std::time::{Duration, Instant};
 use anpr::api_types::ServiceError;
 use anpr::config::Config;
 use anpr::detector::{DetectionResult, DetectorError, VehicleDetector, YoloBackend};
-use anpr::http::{self, BIND_ADDR, MAX_MULTIPART_FIELDS, MAX_TEXT_FIELD_BYTES, MAX_UPLOAD_BYTES};
+use anpr::http::{
+    self, BIND_ADDR, BODY_READ_TIMEOUT, MAX_CONCURRENT_BODIES, MAX_MULTIPART_FIELDS,
+    MAX_TEXT_FIELD_BYTES, MAX_UPLOAD_BYTES,
+};
 use anpr::image_input::{decode_image, make_dummy_frame};
 use anpr::pipeline::{FastAlprTrait, Pipeline, RapidOcrTrait, VehicleDetectorTrait};
 use anpr::service::{
@@ -398,14 +401,30 @@ impl YoloBackend for CountingYolo {
 }
 
 async fn serve(service: AnprService) -> SocketAddr {
+    serve_router(http::router(service)).await
+}
+
+/// [`serve`] with the body limits a test needs (a few slots, a short timeout).
+async fn serve_with_limits(
+    service: AnprService,
+    max_bodies: usize,
+    read_timeout: Duration,
+) -> SocketAddr {
+    serve_router(http::router_with_body_limits(
+        service,
+        max_bodies,
+        read_timeout,
+    ))
+    .await
+}
+
+async fn serve_router(router: axum::Router) -> SocketAddr {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .expect("bind ephemeral port");
     let addr = listener.local_addr().expect("local addr");
     tokio::spawn(async move {
-        axum::serve(listener, http::router(service))
-            .await
-            .expect("serve");
+        axum::serve(listener, router).await.expect("serve");
     });
     addr
 }
@@ -882,7 +901,10 @@ async fn test_recognize_decodes_upload_inside_semaphore() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_concurrent_inference_thread_safety() {
-    let addr = serve(production_service()).await;
+    // This test is about the engines under 10 simultaneous requests, so every
+    // request must get a body slot; admission (the production 8 slots) has its
+    // own tests below.
+    let addr = serve_with_limits(production_service(), 10, BODY_READ_TIMEOUT).await;
     let frame = jpeg(640, 480, [200, 200, 200]);
 
     let tasks: Vec<_> = (0..10)
@@ -1122,6 +1144,192 @@ async fn test_chunked_body_over_cap_is_413() {
         "PayloadTooLarge",
         &Value::Null,
     );
+}
+
+// --- Body slots and read timeout ---------------------------------------------------------
+
+const BUSY_MESSAGE: &str = "Too many uploads are in progress. Try again shortly.";
+const READ_TIMEOUT_MESSAGE: &str = "Timed out waiting for the request body.";
+
+/// Opens a connection, sends the head of a multipart upload that promises
+/// 1000 more bytes than it ever sends, and part of the body. The server keeps
+/// reading until the returned stream is dropped or the read timeout passes.
+async fn open_stalled_upload(addr: SocketAddr) -> TcpStream {
+    let body = multipart(&[file_part("file", "a.jpg", "image/jpeg", sample_jpeg())]);
+    let content_type = form_content_type();
+    let head = format!(
+        "POST /recognize HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+         Content-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+        body.len() + 1000
+    );
+    let mut stream = TcpStream::connect(addr).await.expect("connect");
+    stream.write_all(head.as_bytes()).await.expect("write head");
+    stream
+        .write_all(&body[..body.len() / 2])
+        .await
+        .expect("write half of the body");
+    stream
+}
+
+/// A request with no `file` part: 422 when it gets a body slot, 503 when none
+/// is free. It is retried until the wanted outcome shows, since the server
+/// takes a slot only once it has read a stalled upload's head.
+async fn probe_until(addr: SocketAddr, busy: bool) -> Reply {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let reply = post_parts(addr, &[]).await;
+        if (reply.status == 503) == busy {
+            return reply;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "never saw busy={busy}; last reply {}: {}",
+            reply.status,
+            reply.text()
+        );
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+#[test]
+fn test_body_limit_constants() {
+    assert_eq!(MAX_CONCURRENT_BODIES, 8);
+    assert_eq!(BODY_READ_TIMEOUT, Duration::from_secs(60));
+}
+
+#[tokio::test]
+async fn test_ninth_concurrent_stalled_upload_is_503_while_eight_are_in_flight() {
+    let addr = serve(mock_service(Behavior::Empty)).await;
+    let mut stalled = Vec::new();
+    for _ in 0..MAX_CONCURRENT_BODIES {
+        stalled.push(open_stalled_upload(addr).await);
+    }
+
+    let reply = probe_until(addr, true).await;
+
+    assert_api_error(
+        &reply,
+        503,
+        BUSY_MESSAGE,
+        "ServiceUnavailable",
+        &Value::Null,
+    );
+    assert_process_time(&reply);
+    assert_eq!(stalled.len(), MAX_CONCURRENT_BODIES);
+}
+
+#[tokio::test]
+async fn test_content_length_precheck_still_wins_when_every_slot_is_taken() {
+    let addr = serve_with_limits(mock_service(Behavior::Empty), 1, BODY_READ_TIMEOUT).await;
+    let _stalled = open_stalled_upload(addr).await;
+    probe_until(addr, true).await;
+    let content_type = form_content_type();
+    let head = format!(
+        "POST /recognize HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+         Content-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+        MAX_UPLOAD_BYTES + 1
+    );
+
+    let reply = exchange(addr, head.into_bytes()).await;
+
+    assert_api_error(
+        &reply,
+        413,
+        &too_large_message(),
+        "PayloadTooLarge",
+        &Value::Null,
+    );
+}
+
+#[tokio::test]
+async fn test_body_slot_is_released_after_success_and_after_each_error() {
+    // One slot: any request that kept it would make the next one a 503.
+    let addr = serve_with_limits(mock_service(Behavior::Empty), 1, BODY_READ_TIMEOUT).await;
+
+    let completed = post_file(addr, "a.jpg", "image/jpeg", sample_jpeg()).await;
+    let missing_file = post_parts(addr, &[]).await;
+    let invalid_image = post_file(addr, "a.jpg", "image/jpeg", b"not an image".to_vec()).await;
+    let unsupported_type = post_file(addr, "a.gif", "image/gif", GIF_1X1.to_vec()).await;
+    let after_all = post_file(addr, "a.jpg", "image/jpeg", sample_jpeg()).await;
+
+    assert_eq!(
+        [
+            completed.status,
+            missing_file.status,
+            invalid_image.status,
+            unsupported_type.status,
+            after_all.status
+        ],
+        [200, 422, 400, 400, 200]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_body_slot_is_held_while_the_upload_is_being_recognized() {
+    let gate = Arc::new(Gate::default());
+    let service = mock_service(Behavior::Gate(Arc::clone(&gate)));
+    let addr = serve_with_limits(service, 1, BODY_READ_TIMEOUT).await;
+    let pending = tokio::spawn(post_file(addr, "a.jpg", "image/jpeg", sample_jpeg()));
+    wait_for("the request to reach the cascade", || {
+        gate.entered.load(Ordering::SeqCst) == 1
+    })
+    .await;
+
+    // The body is fully read, but the request still owns the only slot.
+    let while_running = post_parts(addr, &[]).await;
+    gate.release();
+    let finished = pending.await.expect("request task");
+    let after = post_parts(addr, &[]).await;
+
+    assert_api_error(
+        &while_running,
+        503,
+        BUSY_MESSAGE,
+        "ServiceUnavailable",
+        &Value::Null,
+    );
+    assert_eq!(finished.status, 200, "{}", finished.text());
+    assert_eq!(after.status, 422, "{}", after.text());
+}
+
+#[tokio::test]
+async fn test_body_slot_is_released_when_the_client_drops_the_connection() {
+    let addr = serve_with_limits(mock_service(Behavior::Empty), 1, BODY_READ_TIMEOUT).await;
+    let stalled = open_stalled_upload(addr).await;
+    probe_until(addr, true).await;
+
+    drop(stalled);
+
+    let reply = probe_until(addr, false).await;
+    assert_eq!(reply.status, 422, "{}", reply.text());
+}
+
+#[tokio::test]
+async fn test_stalled_body_is_408_after_the_read_timeout_and_frees_its_slot() {
+    let timeout = Duration::from_millis(300);
+    let addr = serve_with_limits(mock_service(Behavior::Empty), 1, timeout).await;
+    let started = Instant::now();
+    let stalled = open_stalled_upload(addr).await;
+
+    let reply = tokio::time::timeout(IO_TIMEOUT, read_reply(stalled))
+        .await
+        .expect("reply within the I/O timeout");
+
+    assert!(
+        started.elapsed() >= timeout,
+        "answered after {:?}, before the {timeout:?} limit",
+        started.elapsed()
+    );
+    assert_api_error(
+        &reply,
+        408,
+        READ_TIMEOUT_MESSAGE,
+        "RequestTimeout",
+        &Value::Null,
+    );
+    assert_process_time(&reply);
+    let after = post_parts(addr, &[]).await;
+    assert_eq!(after.status, 422, "{}", after.text());
 }
 
 // --- Multipart field caps ------------------------------------------------------------------

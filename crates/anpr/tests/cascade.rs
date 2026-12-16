@@ -1467,36 +1467,11 @@ fn test_detector_failure_message_does_not_leak_internals() {
     assert_eq!(err.status_code, 500);
 }
 
-// --- Decode-inclusive timing (A9 review) -------------------------------------------
+// --- Cascade timing -------------------------------------------------------------------
 
-/// Python `recognize_plate_image` starts its clock before decoding, so the
-/// reported time includes decode. `recognize_since` takes that earlier start:
-/// with instant mocks, the elapsed time can only come from the 120 ms the
-/// caller spent before the cascade began.
-#[test]
-fn test_recognize_since_counts_time_before_the_cascade() {
-    let detector = MockDetector::new(vec![], 0);
-    let fast = Mock::sequence(vec![strings_ok(&["MH12AB1234"])]);
-    let pipeline = build(&detector, &fast, &Mock::empty(), false);
-    let start = std::time::Instant::now()
-        .checked_sub(Duration::from_millis(120))
-        .expect("monotonic clock is past 120 ms");
-
-    let resp = pipeline
-        .recognize_since(&frame(), "decode_first.jpg", start)
-        .unwrap();
-
-    assert_eq!(plates(&resp), ["MH12AB1234"]);
-    assert!(
-        resp.execution_time_ms >= 120.0 && resp.execution_time_ms < 5000.0,
-        "elapsed {} must include the 120 ms before the cascade",
-        resp.execution_time_ms
-    );
-    assert!((resp.results[0].execution_time_ms - resp.execution_time_ms).abs() < f64::EPSILON);
-}
-
-/// `recognize_named` keeps timing from its own call: with instant mocks the
-/// cascade takes far less than the 120 ms offset used above.
+/// `recognize_named` times the cascade from its own call, so time spent before
+/// it (the caller's decode) is never counted: with instant mocks the cascade
+/// takes far less than 120 ms.
 #[test]
 fn test_recognize_named_times_from_its_own_call() {
     let detector = MockDetector::new(vec![], 0);

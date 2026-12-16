@@ -75,6 +75,8 @@ while IFS=$'\t' read -r name file url sha256; do
     echo "fetch-models: $name: sha256 mismatch; not installed" >&2
     exit 1
   fi
+  # mktemp creates 0600; a model must be readable by the unprivileged runtime user.
+  chmod 0644 "$tmp"
   mv -f "$tmp" "${DEST}/${file}"
   echo "fetch-models: $name verified -> ${DEST}/${file}"
 done <<<"$entries"

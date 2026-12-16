@@ -9,9 +9,17 @@ use image::Limits;
 /// single-decode peak RSS reached `522.67 MiB` (`514.50 MiB` above `8.16 MiB` baseline),
 /// plus a `511.96 MiB` RGB copy (`1,026.46 MiB` per request, or `4,105.85 MiB` for
 /// 4 concurrent decodes + copies — exceeding 4 GB Pi RAM before OS, ONNX models,
-/// or RGBA8/EXIF buffers). Lowered to `67,108,864` px (`64 MiPx`, e.g. `8192x8192`),
-/// capping 4 concurrent RGB8/RGBA8 decodes + RGB copies well under 2 GiB on a 4 GB Pi.
-pub const MAX_IMAGE_PIXELS: u64 = 67_108_864;
+/// or RGBA8/EXIF buffers). First lowered to `67,108,864` px (`64 MiPx`, `8192x8192`).
+///
+/// That was still too high for the whole pipeline: Gate B measured the release
+/// build serving a `8192x8192` JPEG (the decode, the RGB copy, the resize and
+/// CLAHE buffers and the OCR crops) at 1.88 GiB peak for one request and
+/// `4 x 8192^2 = 3.79 GiB` peak for four concurrent requests, which does not
+/// leave room for the models on a 4 GB Pi. Lowered to `25,000,000` px, which
+/// still admits a `6000x4000` camera frame (24 MP): `4 x 6000x4000 = 2.04 GiB`
+/// peak for four concurrent requests in the same measurement.
+/// [`image_limits`] derives `max_alloc` from this value.
+pub const MAX_IMAGE_PIXELS: u64 = 25_000_000;
 
 /// Maximum permitted single-axis image dimension for `image::Limits`.
 pub const MAX_IMAGE_DIMENSION: u32 = 65_535;

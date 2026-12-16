@@ -48,6 +48,13 @@ jobs:
       - name: Build Toolchain Image
         run: docker build --platform linux/arm64 -f docker/Dockerfile --target test -t argus-build:dev .
 
+      # Third-party models are not committed (models/ is gitignored except the
+      # manifest and yolo26n.onnx). The script needs python3 >= 3.11 (tomllib),
+      # curl and sha256sum, all on the runner image; it checks every download
+      # against the manifest sha256 and docker/verify.sh refuses to run without them.
+      - name: Fetch Models (https, sha256-pinned)
+        run: scripts/fetch-models.sh
+
       - name: Format, Lint and Test (V)
         run: docker/run.sh docker/verify.sh
 

@@ -23,6 +23,6 @@ coordinates. Image keys are `N.jpg` for tests/images/N.jpg, N = 1..57.
 - `imgops/enhance_trace.json`: enhance_contrast on a 32x24 synthetic image with every intermediate array (resize, gray, clahe, blackhat, subtract, blur, sharpen, output).
 - `imgops/enhance_crops.json` with `enhance_K_in.png` / `enhance_K_out.png` (K = 0..4): enhance_contrast on five real padded plate crops (source image, padded_box, sizes, RGB sha256s).
 - `models.json`: rapidocr resolved config (use_cls true, Det/Cls/Rec params, openvino threads), Fast-ALPR detector and OCR plate config, YOLO26n IR hashes and onnx I/O, and every third-party model file (name, file, url, sha256, tofu, published hash, onnx inputs/outputs).
-- `rapidocr_rec_chars.json`: the PP-OCRv6 recognition character list in decoder index order (blank first, space last) with count and sha256.
+- `rapidocr_rec_chars.json` (moved to `crates/anpr/src/rapidocr/rec_chars.json`, because production embeds it with `include_str!`): the PP-OCRv6 recognition character list in decoder index order (blank first, space last) with count and sha256. `models.json` records the same count and sha256, and `verified_char_dict_matches_golden_count_and_sha256` in `tests/rapidocr.rs` checks the moved file against them.
 - `decode.json`: `images[N.jpg] = {file_sha256, exif_orientation, width, height, mean_rgb, rgb_sha256}` for the PIL-decoded, EXIF-transposed RGB image.
 - `fixtures/exif6.jpg` and `fixtures/exif6.json`: synthetic JPEG with EXIF orientation 6 and the oriented size, mean and sha256 Python produces.
