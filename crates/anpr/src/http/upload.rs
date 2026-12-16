@@ -4,18 +4,27 @@
 //! way FastAPI reports a text `file` part.
 
 use axum::Form;
+use axum::body::Body;
 use axum::extract::multipart::{Field, Multipart, MultipartError, MultipartRejection};
-use axum::extract::{FromRequest, Request};
+use axum::extract::{FromRequest, RawForm, Request};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 
 use super::{
     MAX_ECHOED_CONTENT_TYPE_CHARS, MAX_MULTIPART_FIELDS, MAX_TEXT_FIELD_BYTES, MAX_UPLOAD_BYTES,
 };
+use crate::image_input::ALLOWED_IMAGE_MIME_TYPES;
 use crate::service::Upload;
 
 /// The only form field the endpoint reads (`File(...)` parameter name).
 const FILE_FIELD: &str = "file";
+/// Raw bytes one urlencoded `name=value` field may take before it is decoded:
+/// a value that decodes to at most `MAX_TEXT_FIELD_BYTES` takes at most three
+/// raw bytes per decoded byte (`%XX`), and the name gets one more
+/// `MAX_TEXT_FIELD_BYTES`.
+const MAX_URLENCODED_FIELD_BYTES: usize = 4 * MAX_TEXT_FIELD_BYTES;
+/// Accepted by `decode_image` next to `ALLOWED_IMAGE_MIME_TYPES`.
+const OCTET_STREAM: &str = "application/octet-stream";
 
 /// Why the upload could not be read; mapped to a response in `responses`.
 #[derive(Debug)]
@@ -77,20 +86,19 @@ pub(crate) async fn read_request(request: Request) -> Result<Upload, UploadError
 }
 
 /// Urlencoded values are always text: the last `file` value is reported as
-/// not a file, under the same field caps as multipart.
+/// not a file, under the same field caps as multipart. The body is read once
+/// (capped by `DefaultBodyLimit`), its fields are counted and sized before
+/// any is decoded, and only then is the same buffer decoded.
 async fn read_urlencoded(request: Request) -> Result<Upload, UploadError> {
+    let (parts, body) = request.into_parts();
+    let RawForm(bytes) = RawForm::from_request(Request::from_parts(parts.clone(), body), &())
+        .await
+        .map_err(|rejection| form_error(rejection.status()))?;
+    check_urlencoded_fields(&bytes)?;
+    let request = Request::from_parts(parts, Body::from(bytes));
     let Form(pairs) = Form::<Vec<(String, String)>>::from_request(request, &())
         .await
-        .map_err(|rejection| {
-            if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                UploadError::TooLarge
-            } else {
-                UploadError::Malformed(PARSE_ERROR)
-            }
-        })?;
-    if pairs.len() > MAX_MULTIPART_FIELDS {
-        return Err(UploadError::TooManyFields);
-    }
+        .map_err(|rejection| form_error(rejection.status()))?;
     if pairs
         .iter()
         .any(|(_, value)| value.len() > MAX_TEXT_FIELD_BYTES)
@@ -101,6 +109,32 @@ async fn read_urlencoded(request: Request) -> Result<Upload, UploadError> {
         Some((_, value)) => Err(UploadError::NotAFile(value)),
         None => Err(UploadError::Missing),
     }
+}
+
+fn form_error(status: StatusCode) -> UploadError {
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        UploadError::TooLarge
+    } else {
+        UploadError::Malformed(PARSE_ERROR)
+    }
+}
+
+/// Field caps on the raw body, without allocating: fields are the non-empty
+/// `&`-separated segments, as `form_urlencoded::parse` splits them. A field
+/// longer than `MAX_URLENCODED_FIELD_BYTES` cannot decode to an accepted one.
+fn check_urlencoded_fields(body: &[u8]) -> Result<(), UploadError> {
+    let fields = body
+        .split(|&byte| byte == b'&')
+        .filter(|field| !field.is_empty());
+    for (index, field) in fields.enumerate() {
+        if index >= MAX_MULTIPART_FIELDS {
+            return Err(UploadError::TooManyFields);
+        }
+        if field.len() > MAX_URLENCODED_FIELD_BYTES {
+            return Err(UploadError::PartTooLarge);
+        }
+    }
+    Ok(())
 }
 
 /// Read the parts in order. Like Starlette's form multi-dict read by FastAPI,
@@ -150,7 +184,7 @@ async fn read_file(mut field: Field<'_>) -> Result<Upload, UploadError> {
     let content_type = field
         .headers()
         .get(CONTENT_TYPE)
-        .map(|value| capped_content_type(value.as_bytes()));
+        .map(|value| declared_content_type(value.as_bytes()));
     let filename = field.file_name().map(str::to_owned);
     let mut bytes = Vec::new();
     while let Some(chunk) = field.chunk().await.map_err(classify)? {
@@ -166,18 +200,32 @@ async fn read_file(mut field: Field<'_>) -> Result<Upload, UploadError> {
     })
 }
 
-/// The declared part type is echoed in the "Unsupported content type" error,
-/// so only its first `MAX_ECHOED_CONTENT_TYPE_CHARS` chars are kept ("..."
-/// marks a cut). Parameters come after `;`, so a long one never changes the
-/// media type that is validated.
-fn capped_content_type(raw: &[u8]) -> String {
+/// The declared part type. A supported one is kept whole, so `decode_image`
+/// validates the full value. An unsupported one is echoed in the
+/// "Unsupported content type" error, so only its first
+/// `MAX_ECHOED_CONTENT_TYPE_CHARS` chars are kept ("..." marks a cut). The cut
+/// value is still unsupported: it either keeps the `;` that ends the media
+/// type, or its media type now ends in "...".
+fn declared_content_type(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(raw);
-    if text.chars().count() <= MAX_ECHOED_CONTENT_TYPE_CHARS {
+    if text.chars().count() <= MAX_ECHOED_CONTENT_TYPE_CHARS || is_supported_type(&text) {
         return text.into_owned();
     }
     let mut kept: String = text.chars().take(MAX_ECHOED_CONTENT_TYPE_CHARS).collect();
     kept.push_str("...");
     kept
+}
+
+/// `decode_image`'s rule (`transformer.py`): the media type before the first
+/// `;`, trimmed and lowercased, must be allowed.
+fn is_supported_type(content_type: &str) -> bool {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    media_type == OCTET_STREAM || ALLOWED_IMAGE_MIME_TYPES.contains(&media_type.as_str())
 }
 
 async fn read_text(mut field: Field<'_>) -> Result<String, UploadError> {

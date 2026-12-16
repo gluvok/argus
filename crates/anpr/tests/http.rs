@@ -1501,6 +1501,113 @@ async fn test_urlencoded_value_over_the_text_cap_is_rejected() {
     );
 }
 
+const TOO_MANY_FIELDS_BODY: &str =
+    r#"{"detail":"Too many fields. Maximum number of fields is 16."}"#;
+const PART_TOO_LARGE_BODY: &str = r#"{"detail":"Part exceeded maximum size of 64KB."}"#;
+/// A body refused at its 17th field is answered well within this, however
+/// many more fields follow.
+const FAST_REJECT: Duration = Duration::from_secs(3);
+
+/// `form_urlencoded::parse` skips empty `&` segments, so they are not fields:
+/// 16 fields among empty segments are read, a 17th is refused.
+#[tokio::test]
+async fn test_urlencoded_field_cap_counts_non_empty_segments() {
+    let addr = serve(mock_service(Behavior::Empty)).await;
+    let sixteen = format!(
+        "&&{}&&file=last&&",
+        "note=x&".repeat(MAX_MULTIPART_FIELDS - 1)
+    );
+    let seventeen = format!("{}file=last", "note=x&".repeat(MAX_MULTIPART_FIELDS));
+
+    let read = exchange(addr, urlencoded(sixteen.as_bytes())).await;
+    let refused = exchange(addr, urlencoded(seventeen.as_bytes())).await;
+
+    assert_api_error(
+        &read,
+        422,
+        "Request validation error.",
+        "RequestValidationError",
+        &not_a_file_details("last"),
+    );
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.text(), TOO_MANY_FIELDS_BODY);
+}
+
+/// Each `=` between `&` is an empty field: a full-size body of them (about ten
+/// million fields) is refused at the 17th, before any field is decoded.
+#[tokio::test]
+async fn test_urlencoded_flood_of_empty_fields_is_refused_before_decoding() {
+    let addr = serve(mock_service(Behavior::Empty)).await;
+    let body = b"=&".repeat(MAX_UPLOAD_BYTES / 2);
+    assert_eq!(body.len(), MAX_UPLOAD_BYTES);
+    let request = urlencoded(&body);
+
+    let started = Instant::now();
+    let reply = exchange(addr, request).await;
+    let elapsed = started.elapsed();
+
+    assert_eq!(reply.status, 400);
+    assert_eq!(reply.text(), TOO_MANY_FIELDS_BODY);
+    assert!(elapsed < FAST_REJECT, "refused after {elapsed:?}");
+}
+
+/// A field longer than any accepted field can be raw (a 64 KiB value as
+/// `%XX` triples plus a name allowance) is refused before it is decoded,
+/// whether the long part is the value or the name.
+#[tokio::test]
+async fn test_urlencoded_oversized_raw_field_is_refused_before_decoding() {
+    let addr = serve(mock_service(Behavior::Empty)).await;
+    let mut body = b"file=x&".to_vec();
+    body.extend(vec![b'n'; 16 * MAX_TEXT_FIELD_BYTES]);
+
+    let reply = exchange(addr, urlencoded(&body)).await;
+
+    assert_eq!(reply.status, 400);
+    assert_eq!(reply.text(), PART_TOO_LARGE_BODY);
+}
+
+/// The text cap applies to the decoded value: 64 KiB sent as `%XX` triples
+/// (three raw bytes each) is read; one decoded byte more is refused.
+#[tokio::test]
+async fn test_urlencoded_text_cap_applies_to_the_decoded_value() {
+    let addr = serve(mock_service(Behavior::Empty)).await;
+    let at_cap = format!("file={}", "%41".repeat(MAX_TEXT_FIELD_BYTES));
+    let over_cap = format!("file={}", "%41".repeat(MAX_TEXT_FIELD_BYTES + 1));
+
+    let read = exchange(addr, urlencoded(at_cap.as_bytes())).await;
+    let refused = exchange(addr, urlencoded(over_cap.as_bytes())).await;
+
+    assert_api_error(
+        &read,
+        422,
+        "Request validation error.",
+        "RequestValidationError",
+        &not_a_file_details(&"A".repeat(MAX_TEXT_FIELD_BYTES)),
+    );
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.text(), PART_TOO_LARGE_BODY);
+}
+
+/// Empty segments are not fields, so a full-size body of them passes the field
+/// caps; decoding it still runs under the 20 MiB upload cap (not axum's 2 MiB
+/// default).
+#[tokio::test]
+async fn test_urlencoded_full_size_body_of_empty_segments_is_decoded() {
+    let addr = serve(mock_service(Behavior::Empty)).await;
+    let mut body = b"file=x".to_vec();
+    body.resize(MAX_UPLOAD_BYTES, b'&');
+
+    let reply = exchange(addr, urlencoded(&body)).await;
+
+    assert_api_error(
+        &reply,
+        422,
+        "Request validation error.",
+        "RequestValidationError",
+        &not_a_file_details("x"),
+    );
+}
+
 // --- Echoed part Content-Type is capped -----------------------------------------------------
 
 #[tokio::test]
@@ -1530,4 +1637,25 @@ async fn test_long_content_type_parameters_still_validate() {
 
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(reply.json()["human_count"], json!(1));
+}
+
+/// Python validates `split(";")[0].strip()` of the whole declared value, so
+/// padding past the echo cap keeps a supported type supported; an
+/// unsupported padded type is still echoed cut.
+#[tokio::test]
+async fn test_padded_content_type_is_validated_whole_and_echoed_cut() {
+    let addr = serve(mock_service(Behavior::Humans(1))).await;
+    let padding = " ".repeat(200);
+    let supported = format!("image/jpeg{padding}; charset=binary");
+    let unsupported = format!("text/plain{padding}; charset=binary");
+
+    let accepted = post_file(addr, "a.jpg", &supported, sample_jpeg()).await;
+    let refused = post_file(addr, "a.jpg", &unsupported, sample_jpeg()).await;
+
+    assert_eq!(accepted.status, 200, "{}", accepted.text());
+    assert_eq!(accepted.json()["human_count"], json!(1));
+    // 128 chars kept ("text/plain" + 118 spaces), then "...".
+    let echoed = format!("text/plain{}...", " ".repeat(118));
+    let message = format!("Unsupported content type '{echoed}'. {ALLOWED_TYPES}");
+    assert_api_error(&refused, 400, &message, "InvalidImageError", &Value::Null);
 }
