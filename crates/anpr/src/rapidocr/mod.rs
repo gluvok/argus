@@ -74,17 +74,12 @@ impl RapidOcrEngine {
     /// Load `rapidocr_det`, `rapidocr_cls` and `rapidocr_rec` through
     /// `models::load_verified` and verify the recognition dictionary.
     pub fn new() -> Result<Self, RapidOcrError> {
-        Self::with_config(RapidOcrConfig::default())
-    }
-
-    /// Same as [`RapidOcrEngine::new`] with an explicit configuration.
-    pub fn with_config(config: RapidOcrConfig) -> Result<Self, RapidOcrError> {
         Ok(Self {
             chars: load_verified_chars()?,
             det: Mutex::new(load_verified("rapidocr_det")?),
             cls: Mutex::new(load_verified("rapidocr_cls")?),
             rec: Mutex::new(load_verified("rapidocr_rec")?),
-            config,
+            config: RapidOcrConfig::default(),
         })
     }
 

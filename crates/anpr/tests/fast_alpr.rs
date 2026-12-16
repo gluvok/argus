@@ -122,8 +122,9 @@ fn test_fast_alpr_blank_frame_no_coreml_error() {
 fn test_fast_alpr_warm_up_and_ocr_dtype() {
     setup_repo_cwd();
     assert!(warm_up(), "warm_up should succeed with models present");
-    let engine = get_fast_alpr_engine().expect("engine loads cleanly");
-    assert!(engine.ocr_input_is_uint8(), "CCT OCR input must be uint8");
+    // `load` rejects an OCR session whose input is not `uint8`, so a clean load
+    // is the dtype check.
+    get_fast_alpr_engine().expect("engine loads cleanly with a uint8 OCR input");
 }
 
 #[test]

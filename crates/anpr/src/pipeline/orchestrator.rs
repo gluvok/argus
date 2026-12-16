@@ -59,24 +59,14 @@ impl Pipeline {
         self.recognize_named(image, DEFAULT_FILENAME)
     }
 
-    /// Run the cascade; `filename` only labels log lines.
+    /// Run the cascade; `filename` only labels log lines. The reported time
+    /// starts here, so a caller's earlier decode is not counted.
     pub fn recognize_named(
         &self,
         image: &RgbImage,
         filename: &str,
     ) -> Result<RecognitionResponse, ServiceError> {
-        self.recognize_since(image, filename, Instant::now())
-    }
-
-    /// Run the cascade, timing from `start` instead of from this call. Python
-    /// `recognize_plate_image` starts its clock before decoding the upload, so
-    /// callers that decode first pass the instant taken before the decode.
-    pub fn recognize_since(
-        &self,
-        image: &RgbImage,
-        filename: &str,
-        start: Instant,
-    ) -> Result<RecognitionResponse, ServiceError> {
+        let start = Instant::now();
         let name = sanitize_for_log(filename);
         tracing::info!("[pipeline] Starting ANPR for '{name}'");
         let (plates, human_count) = self.execute_cascade(image)?;

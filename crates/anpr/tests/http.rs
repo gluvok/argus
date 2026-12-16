@@ -2,8 +2,8 @@
 //! `tests/test_api_recognition.py`, `tests/test_concurrency_stress.py` and the
 //! warm-up cases of `tests/test_hardening.py`, plus the Security revision 1
 //! cases (upload cap, multipart field caps, permit held across the caller
-//! timeout, panic isolation, 404/405 bodies, router isolation, bind guard) and
-//! decode-inclusive timing.
+//! timeout, panic isolation, 404/405 bodies, router isolation, bind guard), the
+//! body slots and body read timeout, and an execution time that excludes decode.
 //!
 //! Expected bodies are literals recorded from the Python service (FastAPI
 //! 0.165, Starlette 1.10) in the oracle image, not values recomputed by the

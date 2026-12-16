@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anpr::image_input::{
     MAX_IMAGE_PIXELS, bgra_to_rgb, decode_image, gray_to_rgb, load_rgb_bytes, load_rgb_path,
@@ -986,6 +986,3 @@ fn measure_max_image_peak_rss() {
         rgb_copy_bytes as f64 / (1024.0 * 1024.0)
     );
 }
-
-#[allow(dead_code)]
-fn _unused_path_helper(_p: &Path) {}
