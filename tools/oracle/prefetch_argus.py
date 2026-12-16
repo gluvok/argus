@@ -87,9 +87,28 @@ class _UrlCapture(logging.Handler):
             self.urls.append(match.group(1))
 
 
+def hash_before_parse(published: dict[str, str]) -> None:
+    """Make rapidocr check each download against its published sha256 before it parses the file."""
+    from rapidocr.utils.download_file import DownloadFile
+
+    original = DownloadFile.run
+
+    def run(input_params: Any) -> None:
+        original(input_params)
+        expected = published.get(str(input_params.file_url))
+        path = Path(input_params.save_path)
+        if expected is not None and sha256_of(path) != expected:
+            path.unlink(missing_ok=True)
+            raise SystemExit(f"prefetch: {path.name} does not match its published sha256; removed before parsing")
+
+    DownloadFile.run = staticmethod(run)  # ty: ignore[invalid-assignment]
+
+
 def fetch_rapidocr(scratch: Path) -> list[Fetched]:
     """Load Det, Cls and Rec of the production config (OpenVINO, defaults) from an empty dir."""
     from rapidocr import EngineType, RapidOCR
+
+    hash_before_parse(rapidocr_published_hashes())
 
     root = scratch / "rapidocr"
     for stale in root.glob("*.onnx"):

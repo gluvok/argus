@@ -22,6 +22,12 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 ndarray = "0.17"
 # Decode/encode: only the formats the service accepts.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
+# JPEG decode only: vendored libjpeg-turbo 3.1.0 (the library Pillow uses), built
+# from source with cmake + a C compiler and linked statically, so JPEG pixels are
+# bit-identical to Pillow. Default features are off: `cmake` builds the vendored
+# source (no pkg-config, no system libjpeg); `require-simd` makes the build fail
+# instead of silently dropping NEON (aarch64 needs no NASM).
+turbojpeg = { version = "1.6", default-features = false, features = ["cmake", "require-simd"] }
 # Contours + polygon fill for DBNet post-processing.
 imageproc = { version = "0.27", default-features = false }
 # HTTP servers for the four listeners.
