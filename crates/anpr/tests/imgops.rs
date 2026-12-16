@@ -7,7 +7,7 @@ use std::{
 };
 
 use anpr::image_input::decode_image;
-use anpr::imgops::{ChannelOrder, resize_linear_rgb_ordered};
+use anpr::imgops::{ChannelOrder, resize_linear_rgb_ordered, swap_rb};
 use anpr::imgops::{
     ImgOpsError, add_weighted_saturating, blackhat_rect, clahe, enhance_contrast,
     gaussian_blur_sigma1, gray_to_rgb, resize_cubic, resize_cubic_gray, resize_cubic_rgb,
@@ -291,14 +291,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
         })
 }
 
-fn swap_rb(data: &[u8]) -> Vec<u8> {
-    data.as_chunks::<3>()
-        .0
-        .iter()
-        .flat_map(|&[r, g, b]| [b, g, r])
-        .collect()
-}
-
 /// Decodes `tests/images/<name>` the way production does (Pillow-identical, EXIF applied).
 fn decode_corpus_image(name: &str) -> RgbImage {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -452,6 +444,121 @@ fn golden_letterbox_linear_needs_bgr_order() {
         rgb_ok < cases.len(),
         "RGB order must miss some BGR letterboxes"
     );
+}
+
+/// `cv2.resize(src, None, fx=0.5, fy=0.5)` and the same call with the resulting `dsize`, hashed
+/// from cv2 5.1 aarch64 single-thread in the oracle image. Odd sides make the fx form reach
+/// OpenCV's INTER_AREA 2x2 kernel (clipped edge blocks round `sum / count` half to even) when
+/// KleidiCV declines; the dsize form is a plain linear resize. Sources follow
+/// `(37x + 101y + 59c + 7xy) mod 256`. Columns: w, h, ch, cv2 dsize, fx sha256, dsize sha256.
+/// `(w, h, channels, cv2 dsize, fx sha256, dsize sha256)`.
+type HalfScaleCase = (u32, u32, usize, (u32, u32), &'static str, &'static str);
+
+const HALF_SCALE_CASES: [HalfScaleCase; 10] = [
+    (
+        15,
+        7,
+        1,
+        (8, 4),
+        "23c5a666097aa1556fbb8352ec334b0a7e98f3436b6a06a6d13239071785e95f",
+        "afbad4b0bd1ba2e364bd5ec75d5f5be72c3a273b55353eeeb307b524f93752f3",
+    ),
+    (
+        7,
+        15,
+        1,
+        (4, 8),
+        "85e597780b39179b03b677e05b1e0c90d5ffa3c1a9ade606452bb81ea5940623",
+        "d39412385817936d46dcd63bdfc0a4bb4837d282c35b77cc9960ad9f0647635f",
+    ),
+    (
+        11,
+        48,
+        1,
+        (6, 24),
+        "adc780c4085968da50e033fa71203bea5dc19812e2e39a2c7504ddfefed2b5f1",
+        "6581c70932aab2be98b4005f67d97ee10d00f81e6d3f127073729659ee80ff73",
+    ),
+    (
+        100,
+        3,
+        1,
+        (50, 2),
+        "b1ddc44170a8ddbf9849fdc57cdeee350595d3383a0886410b89fd3ff4915c5b",
+        "b1ddc44170a8ddbf9849fdc57cdeee350595d3383a0886410b89fd3ff4915c5b",
+    ),
+    (
+        3,
+        3,
+        1,
+        (2, 2),
+        "a2eff19fc90318e2ca78675587d99f8dd3dfcf297419c0bb9bae753de95b6d4d",
+        "0e7886915e7fb5d86921e9132c24b9b6d57b0e8f805924b2027869e2dbc3d874",
+    ),
+    (
+        101,
+        49,
+        1,
+        (50, 24),
+        "76c3d4b9e94c7a5d2d848f2ac7a4bb6669a6f05ac31ac13549e38212bd8132d5",
+        "76c3d4b9e94c7a5d2d848f2ac7a4bb6669a6f05ac31ac13549e38212bd8132d5",
+    ),
+    (
+        15,
+        7,
+        3,
+        (8, 4),
+        "d8dcc47d36f094509d5ffe0b020d312e0e8d45a4e767aa215476a814cd974463",
+        "d8dcc47d36f094509d5ffe0b020d312e0e8d45a4e767aa215476a814cd974463",
+    ),
+    (
+        4,
+        15,
+        3,
+        (2, 8),
+        "88921ec905a68dfdbd47e81ff28eabaf47f703649bc2089761f40cf691c7e032",
+        "73eed66dd2601cb1b2c0da37661fae2268c9e5259979fa1ae4031a5ef034af1b",
+    ),
+    (
+        3,
+        100,
+        3,
+        (2, 50),
+        "49d5a34289b8e32a109af9f5b2f23f5607868d28310fd38e1db4da9573bf07b2",
+        "c0083d0d94a97577bf33b818e823c75ad87df80c47e8d63dfa2cb2598e492cc8",
+    ),
+    (
+        101,
+        49,
+        3,
+        (50, 24),
+        "0f2033a16103943428a5efd1599620257f2d4f43858022ed70575f14d4fd8672",
+        "0f2033a16103943428a5efd1599620257f2d4f43858022ed70575f14d4fd8672",
+    ),
+];
+
+fn pattern_image(w: u32, h: u32, ch: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(w as usize * h as usize * ch);
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            for c in 0..ch {
+                out.push(((37 * x + 101 * y + 59 * c + 7 * x * y) % 256) as u8);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn cv2_half_scale_odd_sides_match_fx_and_dsize_forms() {
+    for (w, h, ch, (dw, dh), fx_sha, dsize_sha) in HALF_SCALE_CASES {
+        let src = pattern_image(w, h, ch);
+        let (sw, sh, by_fx) = resize_linear_scale(&src, w, h, ch, 0.5, 0.5).expect("fx resize");
+        assert_eq!((sw, sh), (dw, dh), "{w}x{h}x{ch} fx dsize");
+        assert_eq!(sha256_hex(&by_fx), fx_sha, "{w}x{h}x{ch} fx=0.5");
+        let by_dsize = resize_linear(&src, w, h, ch, dw, dh).expect("dsize resize");
+        assert_eq!(sha256_hex(&by_dsize), dsize_sha, "{w}x{h}x{ch} dsize");
+    }
 }
 
 #[test]

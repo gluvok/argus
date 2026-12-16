@@ -9,7 +9,8 @@
 //! 2. otherwise 1-channel `INTER_LINEAR` goes to carotene (`carotene`), which takes the
 //!    single-thread 1-channel horizontal upscales above 1.4x that KleidiCV declines;
 //! 3. everything else, and every `INTER_CUBIC`, runs OpenCV's own `resizeGeneric_`
-//!    (`cv_generic`).
+//!    (`cv_generic`), except exact 2x linear downscales (`fx = fy = 0.5` on odd sides),
+//!    which OpenCV turns into its `INTER_AREA` 2x2 kernel.
 //!
 //! The vector lanes of these kernels see interleaved elements, not pixels, so the result for
 //! 3 channels can depend on the channel order in memory: a BGR buffer and its RGB twin do not
@@ -146,7 +147,13 @@ fn run(src: &[u8], req: &ResizeRequest, interp: Interpolation) -> Vec<u8> {
         Interpolation::Cubic => cv_generic::cubic(src, req),
         Interpolation::Linear => kleidicv::try_resize(src, req)
             .or_else(|| carotene::try_resize(src, req))
-            .unwrap_or_else(|| cv_generic::linear(src, req)),
+            .unwrap_or_else(|| {
+                if cv_generic::is_area_half(req) {
+                    cv_generic::area_half(src, req)
+                } else {
+                    cv_generic::linear(src, req)
+                }
+            }),
     }
 }
 
@@ -218,8 +225,8 @@ fn gray_from_raw(w: u32, h: u32, data: Vec<u8>) -> Result<GrayImage, ImgOpsError
     })
 }
 
-/// Reverses the channel order of every 3-byte pixel.
-fn swap_rb(data: &[u8]) -> Vec<u8> {
+/// Reverses the channel order of packed 3-channel pixels (RGB to BGR and back).
+pub fn swap_rb(data: &[u8]) -> Vec<u8> {
     data.as_chunks::<3>()
         .0
         .iter()

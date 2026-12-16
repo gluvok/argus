@@ -212,3 +212,46 @@ pub(super) fn cubic(src: &[u8], req: &ResizeRequest) -> Vec<u8> {
     }
     out
 }
+
+/// `cv::hal::resize` turns `INTER_LINEAR` into `INTER_AREA` when both scales are exactly 2
+/// (`|scale - cvRound(scale)| < DBL_EPSILON`). Only reached after both HALs declined, which
+/// in practice means `fx = fy = 0.5` on an odd side.
+pub(super) fn is_area_half(req: &ResizeRequest) -> bool {
+    [1.0 / req.inv_x, 1.0 / req.inv_y].iter().all(|&scale| {
+        let rounded = scale.round_ties_even();
+        (scale - rounded).abs() < f64::EPSILON && rounded == 2.0
+    })
+}
+
+/// Sum and pixel count of the 2x2 block at `(dx, dy)`, clipped to the image.
+fn area_block(src: &[u8], req: &ResizeRequest, dx: usize, dy: usize, c: usize) -> (i32, i32) {
+    let (mut sum, mut count) = (0, 0);
+    for y in 2 * dy..(2 * dy + 2).min(req.h) {
+        for x in 2 * dx..(2 * dx + 2).min(req.w) {
+            sum += i32::from(src[(y * req.w + x) * req.ch + c]);
+            count += 1;
+        }
+    }
+    (sum, count)
+}
+
+/// `resizeAreaFast_` with scale 2: full blocks `(sum + 2) >> 2` (`ResizeAreaFastVec` fast mode
+/// for 1, 3 and 4 channels, `saturate_cast(sum * 0.25f)` otherwise); blocks clipped by an odd
+/// last row or column `saturate_cast<uchar>((float)sum / count)`, rounding half to even.
+pub(super) fn area_half(src: &[u8], req: &ResizeRequest) -> Vec<u8> {
+    let fast = matches!(req.ch, 1 | 3 | 4);
+    let full_cols = req.w / 2;
+    let mut out = vec![0_u8; req.dw * req.dh * req.ch];
+    for (i, o) in out.iter_mut().enumerate() {
+        let (dy, dx, c) = (i / (req.dw * req.ch), (i / req.ch) % req.dw, i % req.ch);
+        let (sum, count) = area_block(src, req, dx, dy, c);
+        let full = 2 * dy + 2 <= req.h && dx < full_cols;
+        let value = match (full, fast) {
+            (true, true) => (sum + 2) >> 2,
+            (true, false) => (sum as f32 * 0.25).round_ties_even() as i32,
+            (false, _) => (sum as f32 / count as f32).round_ties_even() as i32,
+        };
+        *o = value.clamp(0, 255) as u8;
+    }
+    out
+}
