@@ -225,6 +225,88 @@ fn multi_picture_jpeg_is_accepted() {
     assert_eq!(out.dimensions(), (64, 48));
 }
 
+/// Rewrite the SOF0 frame header of a baseline JPEG to declare other dimensions.
+fn jpeg_with_declared_size(width: u16, height: u16) -> Vec<u8> {
+    let mut jpg = encode_rgb(16, 16, [10, 20, 30], ImageFormat::Jpeg);
+    let sof = jpg
+        .windows(2)
+        .position(|w| w == [0xFF, 0xC0])
+        .expect("baseline SOF0 marker");
+    // marker(2) + length(2) + precision(1) precede height then width.
+    jpg[sof + 5..sof + 7].copy_from_slice(&height.to_be_bytes());
+    jpg[sof + 7..sof + 9].copy_from_slice(&width.to_be_bytes());
+    jpg
+}
+
+#[test]
+fn jpeg_header_over_pixel_cap_is_rejected_before_any_pixel_buffer() {
+    // 20,000 x 20,000 = 400M px declared by a ~600 byte file; the header alone must reject it.
+    for (w, h) in [(20_000u16, 20_000u16), (8_193, 8_192), (65_500, 65_500)] {
+        let jpg = jpeg_with_declared_size(w, h);
+        for err in [
+            decode_image(&jpg, Some("image/jpeg")).expect_err("jpeg bomb"),
+            load_rgb_bytes(&jpg).expect_err("jpeg bomb via load_rgb_bytes"),
+        ] {
+            assert!(
+                err.message()
+                    .starts_with("Image dimensions exceed permitted budget:"),
+                "unexpected error for {w}x{h}: {}",
+                err.message()
+            );
+        }
+    }
+}
+
+#[test]
+fn jpeg_at_the_pixel_cap_edge_passes_the_budget_check() {
+    // 8192 x 8192 = exactly MAX_IMAGE_PIXELS: header is accepted, the truncated
+    // entropy data then fails as corrupt (not as a budget error).
+    let jpg = jpeg_with_declared_size(8_192, 8_192);
+    let err = decode_image(&jpg, Some("image/jpeg")).expect_err("declared size has no pixel data");
+    assert_eq!(
+        err.message(),
+        "Uploaded file is not a valid image: corrupted or truncated image data."
+    );
+}
+
+#[test]
+fn truncated_jpeg_is_rejected_not_padded() {
+    let jpg = encode_rgb(64, 64, [200, 100, 50], ImageFormat::Jpeg);
+    let err = decode_image(&jpg[..jpg.len() / 2], Some("image/jpeg"))
+        .expect_err("truncated JPEG must fail like Pillow");
+    assert_eq!(
+        err.message(),
+        "Uploaded file is not a valid image: corrupted or truncated image data."
+    );
+}
+
+#[test]
+fn cmyk_jpeg_falls_back_to_image_crate_without_panicking() {
+    let pixels = vec![40u8; 16 * 16 * 4];
+    let cmyk = turbojpeg::Image {
+        pixels: pixels.as_slice(),
+        width: 16,
+        pitch: 16 * 4,
+        height: 16,
+        format: turbojpeg::PixelFormat::CMYK,
+    };
+    let mut compressor = turbojpeg::Compressor::new().expect("compressor");
+    compressor
+        .set_subsamp(turbojpeg::Subsamp::None)
+        .expect("subsamp");
+    let jpg = compressor.compress_to_vec(cmyk).expect("compress CMYK");
+    // Either the image crate decodes it (16x16) or it reports a client-safe error.
+    match decode_image(&jpg, Some("image/jpeg")) {
+        Ok(img) => assert_eq!(img.dimensions(), (16, 16)),
+        Err(err) => assert!(
+            err.message()
+                .starts_with("Uploaded file is not a valid image:"),
+            "unexpected CMYK error: {}",
+            err.message()
+        ),
+    }
+}
+
 #[test]
 fn decode_image_rejects_gif() {
     let gif = minimal_gif_20x20();
@@ -274,10 +356,14 @@ fn exif_orientation_6_yields_rotated_dims_and_matches_golden() {
         max_diff < 2.0,
         "exif6 rotated RGB mean drifted too far: {max_diff}"
     );
+    assert_eq!(
+        sha, golden.oriented_rgb_sha256,
+        "exif6 oriented RGB is not bit-identical to the Pillow decode"
+    );
 }
 
 #[test]
-fn all_57_golden_images_match_dimensions_and_report_drift() {
+fn all_57_golden_images_match_pillow_rgb_sha256() {
     let golden_path = crate_root().join("tests/golden/decode.json");
     let golden: DecodeGolden =
         serde_json::from_str(&fs::read_to_string(&golden_path).expect("read decode.json"))
@@ -311,6 +397,10 @@ fn all_57_golden_images_match_dimensions_and_report_drift() {
     println!(
         "golden decode.json: 57/57 dimensions exact; rgb_sha256 matches={}/57; max_per_channel_mean_diff={:.6}",
         sha_matches, max_mean_diff
+    );
+    assert_eq!(
+        sha_matches, 57,
+        "JPEG decode must be bit-identical to Pillow (libjpeg-turbo) on every golden image"
     );
 }
 
@@ -396,6 +486,20 @@ proptest! {
         ct in proptest::option::of(".*"),
     ) {
         let _ = decode_image(&bytes, ct.as_deref());
+    }
+
+    #[test]
+    fn jpeg_prefixed_random_bytes_never_panic_or_leak(
+        tail in proptest::collection::vec(any::<u8>(), 0..2048),
+    ) {
+        let mut bytes = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        bytes.extend_from_slice(&tail);
+        if let Err(err) = decode_image(&bytes, None) {
+            let msg = err.message();
+            prop_assert!(!msg.contains("0x"), "leaked hex in error: {msg}");
+            prop_assert!(!msg.contains("TurboJPEG"), "leaked library text in error: {msg}");
+            prop_assert!(!msg.contains('{'), "leaked Debug brace in error: {msg}");
+        }
     }
 
     #[test]

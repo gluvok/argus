@@ -11,8 +11,10 @@
 # ---------------------------------------------------------------------------
 FROM --platform=linux/arm64 rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS build
 
-# cmake + clang: aws-lc-sys (reqwest rustls). xz-utils: ONNX Runtime archive.
-# binutils: objdump for docker/check-glibc.sh.
+# cmake + clang: aws-lc-sys (reqwest rustls) and the vendored libjpeg-turbo
+# 3.1.0 that turbojpeg-sys builds from source (static; aarch64 NEON needs no
+# NASM, `require-simd` fails the build if SIMD were ever dropped).
+# xz-utils: ONNX Runtime archive. binutils: objdump for docker/check-glibc.sh.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake clang xz-utils binutils \
  && rm -rf /var/lib/apt/lists/*
