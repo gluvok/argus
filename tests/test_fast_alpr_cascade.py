@@ -1,8 +1,10 @@
 """Tests for the 4-tier cascaded vehicle-first ANPR fallback pipeline."""
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from app.core.config import settings
@@ -255,3 +257,23 @@ def test_fast_alpr_blank_frame_no_coreml_error():
     assert plates == []
 
 
+
+
+@pytest.mark.parametrize(
+    ("text", "conf", "expected"),
+    [
+        # Values from tests/images: a full 10-char read is never gated, only averaged over its characters
+        ("UP24AT4598", [1.0] * 9 + [0.30], 0.93),
+        # 17.jpg: a confident 9-char read (confident pad slot = nothing dropped) is kept
+        ("HR6957084", [1.0, 1.0, 0.99, 1.0, 0.99, 1.0, 1.0, 0.93, 0.98, 1.0], 0.9878),
+        # 33.jpg: 'HR58D358' dropped its last digit, and the first pad slot (0.47) says so
+        ("HR58D358", [1.0] * 7 + [0.99, 0.47, 1.0], None),
+        # 44.jpg: weak characters throughout a short read
+        ("UPB1DT259", [0.84, 0.28, 0.31, 0.36, 0.35, 0.27, 0.43, 0.64, 0.34, 0.85], None),
+    ],
+)
+def test_fast_alpr_short_reads_gated_on_weakest_character(text, conf, expected):
+    from app.services.ocr.fast_alpr.runner import _calc_conf
+
+    got = _calc_conf(SimpleNamespace(text=text, confidence=conf))
+    assert got == expected if expected is None else got == pytest.approx(expected, abs=1e-3)

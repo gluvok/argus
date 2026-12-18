@@ -6,6 +6,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from app.core.constants import FAST_ALPR_MIN_CHAR_CONF
 from app.core.exceptions import ANPRServiceError
 from app.schemas import PlateResult
 from app.services.image_processing import ImageInput, load_rgb
@@ -14,12 +15,21 @@ from app.services.ocr.fast_alpr.padding import compute_padded_crop
 from app.services.plate_rules import resolve_plate_from_text
 
 
-def _calc_conf(ocr_res: Any) -> float:
-    if not ocr_res or not ocr_res.confidence:
+def _calc_conf(ocr_res: Any) -> float | None:
+    """Mean confidence over the read's characters (not the pad slots); None when a short read has a weak character.
+
+    A read shorter than a full 10-char plate has to be repaired into one, so any of its characters, or the
+    first pad slot (a dropped character), under FAST_ALPR_MIN_CHAR_CONF drops it and lets a later tier try.
+    """
+    conf = ocr_res.confidence
+    if not isinstance(conf, list):
+        return float(conf or 0.0)
+    n = len(ocr_res.text)
+    if not conf or not n:
         return 0.0
-    if isinstance(ocr_res.confidence, list):
-        return statistics.mean(ocr_res.confidence)
-    return float(ocr_res.confidence)
+    if n < 10 and min(conf[: n + 1]) < FAST_ALPR_MIN_CHAR_CONF:
+        return None
+    return statistics.mean(conf[:n])
 
 
 def run_fast_alpr(img_rgb: np.ndarray) -> list[str]:
@@ -31,8 +41,8 @@ def run_fast_alpr(img_rgb: np.ndarray) -> list[str]:
         for det in alpr.detector.predict(img_bgr) or []:
             crop = compute_padded_crop(img_bgr, det.bounding_box)
             ocr_res = alpr.ocr.predict(crop)
-            if ocr_res and ocr_res.text:
-                candidates.append((_calc_conf(ocr_res), ocr_res.text))
+            if ocr_res and ocr_res.text and (conf := _calc_conf(ocr_res)) is not None:
+                candidates.append((conf, ocr_res.text))
     except Exception as exc:  # onnxruntime errors derive from Exception directly
         raise ANPRServiceError(f"Fast-ALPR engine failed: {exc}") from exc
     candidates.sort(key=lambda x: x[0], reverse=True)

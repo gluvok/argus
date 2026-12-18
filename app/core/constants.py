@@ -27,6 +27,9 @@ HUMAN_CONF_THRESH = 0.30
 DEFAULT_YOLO_IMGSZ = 640
 YOLO_AGNOSTIC_NMS = True
 
+# Fast-ALPR reads shorter than a full plate are dropped when any character scores below this (see runner._calc_conf).
+FAST_ALPR_MIN_CHAR_CONF = 0.5
+
 # Spatial Geometry Filtering
 MIN_VEHICLE_BOX_AREA_RATIO = 0.01
 VEHICLE_IOU_THRESH = 0.50
