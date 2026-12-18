@@ -190,13 +190,13 @@ Engine errors in tiers 3/4 are logged and become `[]` (fall-through). Errors in 
 
 ### 3.4 Plate validation (`app/services/plate_rules/`)
 
-- **Regex** (`states.py`): `STATE (0[1-9]|[1-9]\d|[1-9]) SERIES{1-3 letters, no I/O} NNNN` or the older `STATE DD NNNN`; optional `space . -` separators (output never contains them).
-- **State codes:** 41 entries, including legacy aliases (`OR`→Odisha, `UA`→Uttarakhand), both Telangana codes (`TS`, `TG`), and `BP` (Police / Government Series).
-- **Expansion** (`expander.py`, `normalizers.py`): strip HSRP prefixes `IND`, `1ND`, `IN0`, `IIND`; try dropping 1–2 leading noise chars; collapse over-long series; apply 39 two-char state-prefix OCR fixes (e.g. `W8`→`WB`, `R3`→`RJ`, `0D`→`OD`); then length-specific (8/9/10/11 char) positional maps — letters→digits in district/number slots (`O/D/Q→0`, `I/L/H→1`, `Z→2`, `A→4`, `S→5`, `E/G→6`, `T→7`, `B→8`), digits→letters in the series slot, series `I→J`, `O→D` (MoRTH-prohibited letters), `G3→GJ`, `D3→DJ`.
+- **Regex** (`states.py`): `STATE (0[1-9]|[1-9]\d) SERIES{1-3 letters, no I/O} NNNN`, with 1-digit districts allowed only for `DL` (`DL1LAE1928`); optional `space . -` separators (output never contains them). No-series plates (`DL011234`) are rejected.
+- **State codes:** 40 entries, including legacy aliases (`OR`→Odisha, `UA`→Uttarakhand) and both Telangana codes (`TS`, `TG`).
+- **Expansion** (`expander.py`, `normalizers.py`): strip HSRP prefixes `IND`, `1ND`, `IN0`, `IIND`; try dropping 1–2 leading noise chars; collapse over-long series; apply 39 two-char state-prefix OCR fixes (e.g. `W8`→`WB`, `R3`→`RJ`, `0D`→`OD`); then length-specific (8/9/10/11 char) positional maps — letters→digits in the district slot (`O/D/Q→0`, `I/L/H→1`, `Z→2`, `A→4`, `S→5`, `E/G→6`, `T→7`, `B→8`); in the 4-digit number only real glyph confusions (`O/D/Q→0`, `I→1`, `Z→2`, `S→5`, `G→6`, `B→8`), and a number needing two or more of them is dropped; a 10-char read missing its last digit (`UP81DT259`) yields nothing, digits→letters in the series slot, series `I→J`, `O→D` (MoRTH-prohibited letters), `G3→GJ`, `D3→DJ`.
 - **Rejects:** word blacklist (`TATA`, `GOODS`, `FASTAG`, `NATIONAL`, `PERMIT`…), substrings (`CARRIER`, `LEYLAND`, `TRANSPORT`, `NATIONALPERMIT`, `FASTAG`, `DIESEL`), and 10-digit Indian mobile numbers (optional `MOB/PH/TEL/CALL/CONTACT` prefix).
 - **Spec composition:** `STANDARD_PLATE_SPEC = StatePrefixSpec ∧ IndianPlateFormatSpec`; Fast-ALPR text is additionally gated by `NonDecalSpec`.
 
-Not supported: BH-series (`22BH1234AA`), temporary/trade, diplomatic, and non-Indian formats — they are silently filtered and yield `200 []`.
+Not supported: BH-series (`22BH1234AA`), police/`BP`, temporary/trade, diplomatic, and non-Indian formats — they are silently filtered and yield `200 []`.
 
 ### 3.5 State per request
 
