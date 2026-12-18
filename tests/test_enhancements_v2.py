@@ -9,7 +9,6 @@ from app.services.detector import VehicleDetector
 from app.services.detector.geometry import is_contained
 from app.services.ocr.spatial import enhance_contrast
 from app.services.plate_rules import (
-    normalize_candidate_strings,
     parse_plate_info,
     resolve_plate_from_text,
 )
@@ -61,8 +60,8 @@ def test_expanded_9_and_8_char_normalizations():
     assert any("DL1CX274" in cand for cand in res_8)
 
     # A 10-char plate that lost a digit is dropped, not repaired into an invented plate
-    assert normalize_candidate_strings("RJ09GA165") == []
-    assert normalize_candidate_strings("UP81DT259") == []
+    for raw in ("RJ09GA165", "UP81DT259", "INDUP81DB259", "XRJ14GB123", "0R14GB123"):
+        assert resolve_plate_from_text(raw) is None, raw
 
 
 @pytest.mark.parametrize(
@@ -72,6 +71,7 @@ def test_expanded_9_and_8_char_normalizations():
         ("UP24AT4S98", "UP24AT4598"),  # one real glyph confusion in the number is still fixed
         ("UP81DTA591", None),  # A is a series letter, not a misread 4: fall through to another tier
         ("HR69TENAADD", None),  # was a spurious HR69TEN4400 inventing a whole number
+        ("KA1AB1234", None),  # series letter shifted into the district must not become KA14B1234
     ],
 )
 def test_number_block_only_maps_real_glyph_confusions(raw, expected):

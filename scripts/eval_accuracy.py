@@ -10,6 +10,7 @@ import csv
 import hashlib
 import json
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -49,6 +50,7 @@ def evaluate(labels: Path = LABELS) -> list[dict]:
 
     logger.remove()
     logger.add(sink, level="INFO", format="{message}")
+    logger.add(sys.stderr, level="WARNING")  # keep engine failures visible: they only show as ERROR lines
     rows, seen = [], set()
     for r in csv.DictReader(labels.open()):
         path = labels.parent / r["file"]

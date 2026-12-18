@@ -266,6 +266,10 @@ def test_fast_alpr_blank_frame_no_coreml_error():
         ("UP24AT4598", [1.0] * 9 + [0.30], 0.93),
         # 17.jpg: a confident 9-char read (confident pad slot = nothing dropped) is kept
         ("HR6957084", [1.0, 1.0, 0.99, 1.0, 0.99, 1.0, 1.0, 0.93, 0.98, 1.0], 0.9878),
+        # 18.jpg: an exact, already-valid read is kept even with one weak character
+        ("HR69F7084", [0.36, 1.0, 1.0, 1.0, 0.97, 1.0, 1.0, 1.0, 0.94, 1.0], 0.9189),
+        # 53.jpg: valid as read, but the series letter (A misread as R) is weak: dropped
+        ("DL1MR0230", [1.0, 1.0, 1.0, 1.0, 0.41, 1.0, 1.0, 1.0, 1.0, 1.0], None),
         # 33.jpg: 'HR58D358' dropped its last digit, and the first pad slot (0.47) says so
         ("HR58D358", [1.0] * 7 + [0.99, 0.47, 1.0], None),
         # 44.jpg: weak characters throughout a short read

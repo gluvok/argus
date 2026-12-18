@@ -20,6 +20,8 @@ _NORM_BY_LEN = ((11, normalize_11_char), (10, normalize_10_char), (9, normalize_
 
 def _expand(cand: str, results: list[str]) -> None:
     st = STATE_PREFIX_CORRECTIONS.get(cand[:2], cand[:2])
+    if _TRUNCATED.fullmatch(st + cand[2:]):
+        return
     gen: list[str] = []
     for t_len, norm in _NORM_BY_LEN:
         if len(cand) == t_len:
@@ -33,7 +35,7 @@ def _expand(cand: str, results: list[str]) -> None:
 def normalize_candidate_strings(raw_str: str) -> list[str]:
     """Generate normalized plate candidate variants using positional character rules."""
     cleaned = alnum_upper(raw_str)
-    if len(cleaned) < 5 or _TRUNCATED.fullmatch(cleaned):
+    if len(cleaned) < 5:
         return []
     cands = [cleaned]
     if stripped := strip_hsrp_prefix(cleaned):

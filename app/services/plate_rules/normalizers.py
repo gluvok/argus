@@ -42,12 +42,17 @@ def normalize_10_char(cand: str, st: str) -> list[str]:
 
 
 def _variants(st: str, cfgs: list[tuple[str, str, str]]) -> list[str]:
-    """Build SS + district + series + number for each (district, series, number) split, skipping invented numbers."""
+    """Build SS + district + series + number for each (district, series, number) split, skipping invented numbers.
+
+    These splits guess where the district ends, so its second character gets only real glyph confusions: a
+    series letter shifted into it (KA1AB1234) must not become a digit (KA14B1234), while HRE9 -> HR69 still is.
+    """
     res = []
     for d, s, n in cfgs:
         num = number_block(n)
         if num is not None:
-            res.append(st + cm.apply_char_map(d, cm.CHAR_TO_DIGIT) + cm.apply_char_map(s, cm.DIGIT_TO_CHAR) + num)
+            dist = cm.apply_char_map(d[:1], cm.CHAR_TO_DIGIT) + cm.apply_char_map(d[1:], cm.NUMBER_TO_DIGIT)
+            res.append(st + dist + cm.apply_char_map(s, cm.DIGIT_TO_CHAR) + num)
     return res
 
 
