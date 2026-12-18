@@ -259,12 +259,12 @@ def test_dual_pass_background_vehicle_and_foreground_plate(mock_yolo, mock_ocr_c
     mock_ocr = mock_ocr_cls.return_value
     mock_ocr.recognize.side_effect = [
         [],  # Crop OCR: no plate found on truck
-        [{"plate": "BP2A4904", "state": None, "box": (60, 60, 95, 80)}],  # Full frame: plate outside
+        [{"plate": "RJ43GA2012", "state": None, "box": (60, 60, 95, 80)}],  # Full frame: plate outside
     ]
 
     resp = recognize_plate_image(sample_image_bytes, filename="bg_vehicle_fg_plate.jpg")
     assert len(resp.results) == 1
-    assert resp.results[0].plate == "BP2A4904"
+    assert resp.results[0].plate == "RJ43GA2012"
     assert resp.results[0].vehicle_box is None
 
 
@@ -314,7 +314,7 @@ def test_recognize_motorcycle_and_bicycle(mock_yolo, mock_ocr_cls, sample_image_
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_close_up_vehicle_bumper_plate_association(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    """Close-up (3.jpg): the vehicle box stops above the bumper, so only the full frame sees the plate."""
+    """Close-up truck: the vehicle box stops above the bumper, so only the full frame sees the plate."""
     dummy_crop = Image.new("RGB", (1265, 534))
     detection = DetectionResult(
         vehicles=[
@@ -332,16 +332,16 @@ def test_close_up_vehicle_bumper_plate_association(mock_yolo, mock_ocr_cls, samp
         [],  # Pass A: Crop OCR terminates at y=534, bumper not in crop
         [
             {
-                "plate": "BP2A4904",
-                "state": "Police / Government Series",
+                "plate": "RJ43GA2012",
+                "state": "Rajasthan",
                 "box": (471, 728, 840, 816),
             }
         ],  # Pass B: Full-frame OCR finds bumper plate
     ]
 
-    resp = recognize_plate_image(sample_image_bytes, filename="3.jpg")
+    resp = recognize_plate_image(sample_image_bytes, filename="close_up.jpg")
     assert len(resp.results) == 1
-    assert resp.results[0].plate == "BP2A4904"
+    assert resp.results[0].plate == "RJ43GA2012"
 
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")

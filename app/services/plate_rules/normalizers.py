@@ -62,6 +62,4 @@ def normalize_9_char(cand: str, st: str) -> list[str]:
 
 def normalize_8_char(cand: str, st: str) -> list[str]:
     """Normalize older 8-character plate permutations."""
-    res = _variants(st, [(cand[2:3], cand[3:4], cand[4:8]), (cand[2:4], cand[4:5], cand[5:8]), (cand[2:3], cand[3:5], cand[5:8])])
-    res.extend(_variants(st, [(cand[2:4], "", cand[4:8])]))
-    return res
+    return _variants(st, [(cand[2:3], cand[3:4], cand[4:8]), (cand[2:4], cand[4:5], cand[5:8]), (cand[2:3], cand[3:5], cand[5:8])])

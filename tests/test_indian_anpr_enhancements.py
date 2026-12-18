@@ -82,8 +82,8 @@ def test_military_diplomatic_and_vintage_plates():
     assert parse_plate_info("77CD01") is None
     assert parse_plate_info("01UN12") is None
 
-    # Vintage no-series plate retained
-    assert parse_plate_info("DL011234") == {"plate": "DL011234", "state": "Delhi"}
+    # No-series plates are not a commercial format: dropped, as they mostly came from misreads
+    assert parse_plate_info("DL011234") is None
 
 
 def test_hsrp_misread_and_phone_contact_prefixes():

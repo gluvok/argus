@@ -9,7 +9,7 @@ SUCCESS status.
 
 The false positives below are not hypothetical. "GOODYEAR2024" was reported as
 plate "ODYEAR2024"; the stock-photo watermark in eval_report.json was reported
-as "BP2A4904" with state "Bharat / Police / Custom Series".
+as "BP2A4904" (a Bhutan plate) with state "Bharat / Police / Custom Series".
 
 If a future change reintroduces .search() anywhere in the validation path, these
 tests fail.
@@ -45,6 +45,10 @@ NON_PLATE_STRINGS = [
     "XX99YY9999",  # unknown state code
     "^21D123456A",  # Military series not allowed for commercial weighment
     "77CD01",  # Diplomatic corps not allowed for commercial weighment
+    "BP2A4904",  # Bhutan plate (the alamy watermark image), not an Indian state series
+    "GJ7UU1804",  # 1-digit district outside Delhi: a truncated misread
+    "HR5B0358",  # was the misread of HR58D3586 on tests/images/33.jpg
+    "HR398733",  # no-series form: was a spurious extra plate on tests/images/25.jpg
 ]
 
 # Strings that must still be accepted. Regressions here mean the fix was too strict.
@@ -56,10 +60,10 @@ REAL_PLATES = [
     "OR02BU3389",
     "KA25B3155",
     "DL1CX2744",
-    "GJ7UU1804",  # Single-digit district code
-    "BP2A4904",  # BP series single-digit district
-    "BP1A2453",  # BP series single-digit district
-    "TN5ASS3555",  # Single-digit district code
+    "DL1LAE1928",  # Delhi: 1-digit district, 3-letter series
+    "DL11AE1928",  # Delhi: 2-digit district
+    "MH02CRB1234",  # 3-letter series
+    "TN05ASS3555",
 ]
 
 
@@ -78,16 +82,10 @@ def test_real_plates_still_parse(recognizer, plate):
     assert info["state"] not in (None, "")
 
 
-def test_bp_series_is_valid():
-    """BP (Police / Government Series) is recognized with 1-digit district."""
-    assert "BP" in STATE_CODES
-    assert INDIAN_PLATE_REGEX.fullmatch("BP2A4904") is not None
-    assert INDIAN_PLATE_REGEX.fullmatch("BP1A2453") is not None
-
-
 def test_non_allowed_weighbridge_plates_rejected(recognizer):
-    """BH (Bharat series), Military, and Diplomatic plates are rejected for weighbridges."""
+    """BH (Bharat series), police/Bhutan BP, Military, and Diplomatic plates are rejected for weighbridges."""
     assert "BH" not in STATE_CODES
+    assert "BP" not in STATE_CODES
     assert INDIAN_PLATE_REGEX.fullmatch("22BH1234AA") is None
     assert recognizer.parse_plate_info("22BH1234AA") is None
     assert recognizer.parse_plate_info("^21D123456A") is None
