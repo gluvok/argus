@@ -8,7 +8,11 @@ from PIL import Image
 from app.services.detector import VehicleDetector
 from app.services.detector.geometry import is_contained
 from app.services.ocr.spatial import enhance_contrast
-from app.services.plate_rules import normalize_candidate_strings, parse_plate_info
+from app.services.plate_rules import (
+    normalize_candidate_strings,
+    parse_plate_info,
+    resolve_plate_from_text,
+)
 from app.services.plate_rules.normalizers import normalize_8_char, normalize_9_char
 from tests.helpers import yolo_model
 
@@ -56,9 +60,22 @@ def test_expanded_9_and_8_char_normalizations():
     res_8 = normalize_8_char("DL1CX274", "DL")
     assert any("DL1CX274" in cand for cand in res_8)
 
-    # Full candidate normalization pipeline for 9-char plate
-    all_cands = normalize_candidate_strings("RJ09GA165")
-    assert "RJ09GA165" in all_cands
+    # A 10-char plate that lost a digit is dropped, not repaired into an invented plate
+    assert normalize_candidate_strings("RJ09GA165") == []
+    assert normalize_candidate_strings("UP81DT259") == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("DL1LAE1928", "DL1LAE1928"),  # verbatim read is untouched
+        ("UP24AT4S98", "UP24AT4598"),  # one real glyph confusion in the number is still fixed
+        ("UP81DTA591", None),  # A is a series letter, not a misread 4: fall through to another tier
+        ("HR69TENAADD", None),  # was a spurious HR69TEN4400 inventing a whole number
+    ],
+)
+def test_number_block_only_maps_real_glyph_confusions(raw, expected):
+    assert resolve_plate_from_text(raw) == expected
 
 
 @pytest.mark.parametrize(

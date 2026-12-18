@@ -1,5 +1,7 @@
 """Generate candidate string permutations using positional rules for Indian plates."""
 
+import re
+
 from app.services.plate_rules.char_maps import alnum_upper
 from app.services.plate_rules.corrections import STATE_PREFIX_CORRECTIONS
 from app.services.plate_rules.decals import strip_hsrp_prefix
@@ -11,6 +13,8 @@ from app.services.plate_rules.normalizers import (
 )
 from app.services.plate_rules.states import STATE_CODES
 
+# A 10-char plate that lost its last digit (UP81DT259): repairing it can only invent a plate.
+_TRUNCATED = re.compile(r"[A-Z]{2}\d{1,2}[A-Z]{2}\d{3}")
 _NORM_BY_LEN = ((11, normalize_11_char), (10, normalize_10_char), (9, normalize_9_char), (8, normalize_8_char))
 
 
@@ -29,7 +33,7 @@ def _expand(cand: str, results: list[str]) -> None:
 def normalize_candidate_strings(raw_str: str) -> list[str]:
     """Generate normalized plate candidate variants using positional character rules."""
     cleaned = alnum_upper(raw_str)
-    if len(cleaned) < 5:
+    if len(cleaned) < 5 or _TRUNCATED.fullmatch(cleaned):
         return []
     cands = [cleaned]
     if stripped := strip_hsrp_prefix(cleaned):
