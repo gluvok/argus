@@ -45,6 +45,7 @@ extend-select = ["T20", "FAST"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["T201"]
 "test_direct.py" = ["T201"]
+"scripts/eval_accuracy.py" = ["T201"]
 
 [tool.coverage.run]
 source = ["app"]

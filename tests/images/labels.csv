@@ -1,0 +1,58 @@
+file,sha1_10,plates,scope,tags,notes
+1.jpg,e85d339ff4,RJ14GJ4976,commercial,two_line;painted,"J in GJ is the same glyph as J in RJ; pipeline says GT"
+2.jpg,f90da5c8e6,RJ09GA0165,commercial,two_line,
+3.jpg,7de78b6c2b,,foreign,red_plate;watermark,"Bhutan BP-2-A4904 (red, Dzongkha) on alamy stock photo; out of scope -> expect no plate"
+4.jpg,c04870ed96,RJ43GA2012,commercial,multi_vehicle,"two trucks, both plates RJ43GA2012"
+5.jpg,39be068be5,NL02K7556,commercial,two_line;small,crane
+6.jpg,7660256a51,,private,white_plate,"MH20DV2363 private Skoda: out of scope"
+7.jpg,12e71c031f,HR69D4793,commercial,two_line;bus;distractor_2w,"motorcycle UP81..Y5449 in frame must NOT be returned"
+8.jpg,dd45f1b108,UP24AT4598,commercial,two_line;dark,
+9.jpg,4a972423d6,HR69F7084,commercial,lcv,
+10.jpg,39be068be5,NL02K7556,commercial,dup_of_5,
+11.jpg,7de78b6c2b,,foreign,dup_of_3,
+12.jpg,c04870ed96,RJ43GA2012,commercial,dup_of_4,
+13.jpg,aebbe5627e,,private,white_plate,DL1CX2744 Honda City
+14.jpg,38ebac3169,,private,white_plate,DL1CX2744
+15.jpg,da81900e2a,,private,white_plate,DL1CX2744
+16.jpg,24161d909e,,private,white_plate,DL1CX2744
+17.jpg,6ec56eebb1,HR69F7084,commercial,lcv,
+18.jpg,1e4b496ecf,HR69F7084,commercial,lcv;weighbridge;small;painted,
+19.jpg,6a5371669b,HR69F7084,commercial,lcv,
+20.jpg,aae3853c42,HR69F7084,commercial,lcv;weighbridge;small,
+21.jpg,622352c925,,private,white_plate;glare,DL1CX2744
+22.jpg,5f57d2fe86,,private,white_plate,DL1CX2744
+23.jpg,11188d8a48,,private,white_plate;glare,DL1CX2744
+24.jpg,83258c0905,UP24AT4598,commercial,two_line,
+25.jpg,532a60a4fb,HR39G8733,commercial,two_line;painted;rain;weighbridge,
+26.jpg,2d97511588,HR39G8733,commercial,two_line;rain;weighbridge,
+27.jpg,ce161e0db3,HR39G8733,commercial,two_line;rain;weighbridge,
+28.jpg,3791be91a1,HR39G8733,commercial,two_line;painted;rain;weighbridge,
+29.jpg,b37e011cb2,,private,white_plate,DL1CX2744
+30.jpg,6ad5fdc778,DL1GE3496,commercial,two_line;painted;weighbridge,
+31.jpg,0e8c5b6e7f,HR63G4286,commercial,two_line;weighbridge,
+32.jpg,00d848f4dc,HR63G4286,commercial,two_line;weighbridge,
+33.jpg,09c9c42164,HR58D3586,commercial,two_line;weighbridge,
+34.jpg,c4d91bd3ce,HR58D3586,commercial,two_line;weighbridge,
+35.jpg,f537e0edbb,UP81DT2591,commercial,two_line;weighbridge,
+36.jpg,d460dbc118,DL1GE3496,commercial,two_line;painted;weighbridge,
+37.jpg,d18279ab37,DL1GE3496,commercial,two_line;painted;weighbridge,
+38.jpg,d9cd9ccaf4,DL1LAE1928,commercial,painted;weighbridge;small,
+39.jpg,564f7b6783,DL1LAE1928,commercial,night;weighbridge,
+40.jpg,4f1b5cbe79,HR63G4286,commercial,two_line;weighbridge,
+41.jpg,bbf257d522,HR63G4286,commercial,two_line;painted;weighbridge,
+42.jpg,91128a1328,HR58D3586,commercial,two_line;weighbridge,
+43.jpg,3b1ca30be4,HR58D3586,commercial,two_line;weighbridge,
+44.jpg,79874c5cb8,UP81DT2591,commercial,two_line;night;weighbridge,
+45.jpg,eba549c3e2,DL1LAE1928,commercial,night;weighbridge,
+46.jpg,da4485eea7,DL1LAE1928,commercial,night;painted;weighbridge,
+47.jpg,cc9ad8c2f8,UP14PT2007,commercial,two_line;weighbridge,
+48.jpg,5451883d30,RJ11GC1682,commercial,two_line;small;weighbridge,
+49.jpg,818b91fcec,UP14PT2007,commercial,two_line;weighbridge,
+50.jpg,8b7ff3b815,DL1LAE1928,commercial,painted;weighbridge,
+51.jpg,8300171852,DL1LAE1928,commercial,weighbridge,
+52.jpg,eabf1dc05e,DL1LAE1928,commercial,weighbridge,
+53.jpg,3dbaf5afd6,DL1MA0230,commercial,two_line;painted;weighbridge,
+54.jpg,7e3ef5eabf,DL1MA0230,commercial,two_line;night;dirty;weighbridge,
+55.jpg,62e34f7c18,DL1MA0230,commercial,two_line;dirty;weighbridge,
+56.jpg,a494207750,DL1MA0230,commercial,two_line;weighbridge,
+57.jpg,9382f9f90f,RJ11GC1682,commercial,two_line;weighbridge,
