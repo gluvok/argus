@@ -52,7 +52,7 @@ EXIF orientation is applied before inference. The filename is only used for logg
 
 Not in the response: per-plate confidence, plate bounding box, state name, which tier matched, raw OCR text. RapidOCR computes `state`/`confidence`/`box`/`raw_text` internally but `PlateResult` drops them. A consumer needing them requires a schema change in Argus.
 
-**Ordering.** Tier 1/3: vehicle order (largest box area first), then engine-candidate order within a vehicle. Tier 2: Fast-ALPR candidates by mean character confidence desc. Tier 4: RapidOCR candidate rank (§3.3). With the default `ENABLE_MULTI_VEHICLE_OCR=false`, crop tiers return plates from **only the first vehicle that yields one** — for a weighbridge with one vehicle, `results[0]` is the answer. Near-duplicate plates from the same vehicle box (or the same full frame) are merged, keeping the first: same state and at most 2 edits apart, unless only the 4-digit number differs (fleet trucks with consecutive numbers are both kept).
+**Ordering.** Tier 1/3: vehicle order (largest box area first), then engine-candidate order within a vehicle. Tier 2: Fast-ALPR candidates by mean character confidence desc. Tier 4: RapidOCR candidate rank (§3.3). With the default `ENABLE_MULTI_VEHICLE_OCR=false`, crop tiers return plates from **only the first vehicle that yields one** — for a weighbridge with one vehicle, `results[0]` is the answer. Near-duplicate plates from the same vehicle box (or the same full frame) are merged, keeping the first: same state and at most 2 edits apart, unless only the 4-digit number differs (fleet trucks with consecutive numbers are both kept). Full-frame results all share `vehicle_box=null`, so two different trucks in one frame whose plates are that close (e.g. `MH12AB1234` and `MH14AB1234`) come back as one; rare at a weighbridge.
 
 **Response header** on every response: `X-Process-Time-Ms: <float>` — full middleware round-trip including queueing.
 
@@ -169,7 +169,7 @@ sequenceDiagram
 
 | Tier | Engine | Input | Specifics | README latency* |
 |---|---|---|---|---|
-| 1 | Fast-ALPR | each vehicle crop | plate detector `yolo-v9-s-608-license-plate-end2end` (conf 0.25) → each plate box padded by max(10 px, 15%) horizontally / max(5 px, 10%) vertically → OCR `cct-xs-v2-global-model` → candidates sorted by mean char confidence → first that passes `resolve_plate_from_text` | ~30–50 ms |
+| 1 | Fast-ALPR | each vehicle crop | plate detector `yolo-v9-s-608-license-plate-end2end` (conf 0.25) → each plate box padded by max(10 px, 15%) horizontally / max(5 px, 10%) vertically → OCR `cct-xs-v2-global-model` → candidates sorted by mean char confidence → every one that passes `resolve_plate_from_text`, in that order | ~30–50 ms |
 | 2 | Fast-ALPR | full frame (BGR) | same as tier 1; `vehicle_box=null`; on hit the cascade returns immediately | ~30–50 ms |
 | 3 | RapidOCR | each vehicle crop | see below; plate box translated crop→frame internally | ~120–180 ms |
 | 4 | RapidOCR | full frame | same; `vehicle_box=null`; final tier, may return `[]` | ~220–280 ms |
@@ -211,7 +211,7 @@ Not supported: BH-series (`22BH1234AA`), police/`BP`, temporary/trade, diplomati
 ## 4. Concurrency & capacity
 
 - `MAX_CONCURRENT_INFERENCES = 4`: one process-wide `asyncio.Semaphore`. Excess requests wait (no 429, no Argus-side timeout). Consumers should set their own client timeout and avoid deep queues; one in-flight request per camera trigger is the intended pattern.
-- Work runs in AnyIO worker threads (`asyncer.asyncify`). YOLO and RapidOCR are each serialised by a lock, so parallel requests mainly overlap on decode and Fast-ALPR.
+- Work runs in AnyIO worker threads (`asyncer.asyncify`). YOLO and RapidOCR are each serialised by a lock, so parallel requests mainly overlap on decode and Fast-ALPR. A Fast-ALPR read that is cross-checked (§3.3) waits on the RapidOCR lock, behind other requests' tier 3/4 work.
 - Single uvicorn worker (`fastapi run`, no `--workers`). Models are lazy singletons, warmed at startup with blank frames (640×640 YOLO, 128×64 OCR engines).
 
 ---

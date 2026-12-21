@@ -7,7 +7,6 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from app.core.constants import TWO_LINE_MAX_ASPECT
 from app.core.logging import logger
 from app.schemas import OCRToken
 from app.services.ocr.rapidocr.engine import get_rapidocr_engine
@@ -42,16 +41,18 @@ def run_rapidocr_inference(img_pil: Image.Image, engine_getter: Callable[[], Any
         return []
 
 
-def run_rapidocr_rec_only(img_rgb: np.ndarray, engine_getter: Callable[[], Any] | None = None) -> str:
+def run_rapidocr_rec_only(
+    img_rgb: np.ndarray, two_line: bool = False, engine_getter: Callable[[], Any] | None = None
+) -> str:
     """Recognise the text of an already-cropped plate (no detection); a two-line plate is read row by row.
 
     Returns "" on any engine error so a caller cross-checking another engine keeps its own read.
     """
     h, w = img_rgb.shape[:2]
-    if not h or not w:
+    if h < 2 or not w:
         return ""
     overlap = h // 10
-    rows = [img_rgb] if w / h > TWO_LINE_MAX_ASPECT else [img_rgb[: h // 2 + overlap], img_rgb[h // 2 - overlap :]]
+    rows = [img_rgb[: h // 2 + overlap], img_rgb[h // 2 - overlap :]] if two_line else [img_rgb]
     try:
         eng = (engine_getter or get_rapidocr_engine)()
         texts = []
@@ -61,6 +62,6 @@ def run_rapidocr_rec_only(img_rgb: np.ndarray, engine_getter: Callable[[], Any] 
             txts = getattr(res, "txts", None) or ()
             texts.append(str(txts[0]) if txts else "")
         return "".join(texts)
-    except (RuntimeError, ValueError, TypeError, IndexError, AttributeError, OSError) as e:
+    except Exception as e:  # noqa: BLE001 - any failure (e.g. rapidocr's OpenVINOError) must leave Fast-ALPR's read alone
         logger.error(f"[ocr/rapidocr] rec-only cross-check failed: {e}")
         return ""

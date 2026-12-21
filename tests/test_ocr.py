@@ -237,7 +237,20 @@ def test_rec_only_cross_check_does_not_switch_off_detection_for_later_calls():
         calls.append(flags)
         return SimpleNamespace(txts=("HR69", "F7084"), scores=(0.9, 0.9), boxes=None)
 
-    run_rapidocr_rec_only(np.zeros((80, 100, 3), dtype=np.uint8), engine_getter=lambda: engine)
+    run_rapidocr_rec_only(np.zeros((80, 100, 3), dtype=np.uint8), two_line=True, engine_getter=lambda: engine)
     run_rapidocr_inference(Image.new("RGB", (100, 80)), engine_getter=lambda: engine)
     assert [c["use_det"] for c in calls] == [False, False, True]  # two rows of a two-line crop, then full OCR
     assert all(c["use_rec"] for c in calls)
+
+
+def test_rec_only_engine_failure_returns_empty_text():
+    """rapidocr wraps OpenVINO failures in its own Exception subclass; the cross-check must not lose Fast-ALPR's tier."""
+
+    class OpenVINOError(Exception):
+        pass
+
+    def engine(img, **flags):
+        raise OpenVINOError("infer failed")
+
+    assert run_rapidocr_rec_only(np.zeros((40, 200, 3), dtype=np.uint8), engine_getter=lambda: engine) == ""
+    assert run_rapidocr_rec_only(np.zeros((1, 200, 3), dtype=np.uint8), True, engine_getter=lambda: engine) == ""

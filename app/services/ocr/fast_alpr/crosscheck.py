@@ -5,7 +5,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from app.core.constants import CROSS_CHECK_MAX_EDITS
+from app.core.constants import CROSS_CHECK_MAX_EDITS, TWO_LINE_MAX_ASPECT
 from app.services.ocr.fast_alpr.padding import compute_padded_crop
 from app.services.ocr.rapidocr import run_rapidocr_rec_only
 from app.services.plate_rules import (
@@ -34,7 +34,9 @@ def cross_check(img_bgr: np.ndarray, bbox: Any, raw: str) -> str | None:
     if len(fa) < _MIN_READ_LEN:
         return None
     crop = compute_padded_crop(img_bgr, bbox, pad_x_pct=0.05, pad_y_pct=0.05)
-    rec = alnum_upper(run_rapidocr_rec_only(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)))
+    # Judge two-line from the detector's box: the padded crop of a small single-line plate can look square.
+    two_line = (bbox.x2 - bbox.x1) <= TWO_LINE_MAX_ASPECT * (bbox.y2 - bbox.y1)
+    rec = alnum_upper(run_rapidocr_rec_only(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB), two_line))
     plate = resolve_plate_from_text(rec) if rec else None
     if plate and plate in rec and edit_distance(fa, rec) <= CROSS_CHECK_MAX_EDITS:
         return plate
