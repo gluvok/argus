@@ -10,6 +10,7 @@ from app.core.constants import FAST_ALPR_MIN_CHAR_CONF
 from app.core.exceptions import ANPRServiceError
 from app.schemas import PlateResult
 from app.services.image_processing import ImageInput, load_rgb
+from app.services.ocr.fast_alpr.crosscheck import cross_check, needs_repair
 from app.services.ocr.fast_alpr.engine import get_fast_alpr_engine
 from app.services.ocr.fast_alpr.padding import compute_padded_crop
 from app.services.plate_rules import (
@@ -17,6 +18,15 @@ from app.services.plate_rules import (
     is_valid_plate_format,
     resolve_plate_from_text,
 )
+
+
+def _text_conf(ocr_res: Any) -> float:
+    """Mean confidence over the read's characters, not the pad slots."""
+    conf = ocr_res.confidence
+    if not isinstance(conf, list):
+        return float(conf or 0.0)
+    n = len(ocr_res.text)
+    return statistics.mean(conf[:n]) if conf and n else 0.0
 
 
 def _calc_conf(ocr_res: Any) -> float | None:
@@ -36,7 +46,7 @@ def _calc_conf(ocr_res: Any) -> float | None:
     first = 2 if is_valid_plate_format(alnum_upper(ocr_res.text)) else 0
     if n < 10 and min(conf[first : n + 1]) < FAST_ALPR_MIN_CHAR_CONF:
         return None
-    return statistics.mean(conf[:n])
+    return _text_conf(ocr_res)
 
 
 def run_fast_alpr(img_rgb: np.ndarray) -> list[str]:
@@ -48,7 +58,11 @@ def run_fast_alpr(img_rgb: np.ndarray) -> list[str]:
         for det in alpr.detector.predict(img_bgr) or []:
             crop = compute_padded_crop(img_bgr, det.bounding_box)
             ocr_res = alpr.ocr.predict(crop)
-            if ocr_res and ocr_res.text and (conf := _calc_conf(ocr_res)) is not None:
+            if not (ocr_res and ocr_res.text):
+                continue
+            if needs_repair(ocr_res.text) and (agreed := cross_check(img_bgr, det.bounding_box, ocr_res.text)):
+                candidates.append((_text_conf(ocr_res), agreed))
+            elif (conf := _calc_conf(ocr_res)) is not None:
                 candidates.append((conf, ocr_res.text))
     except Exception as exc:  # onnxruntime errors derive from Exception directly
         raise ANPRServiceError(f"Fast-ALPR engine failed: {exc}") from exc

@@ -176,7 +176,11 @@ sequenceDiagram
 
 \* Figures from `README.md`, not re-measured for this spec. Measure with `uv run python test_direct.py` (writes `benchmark_report.md`). Tiers are cumulative: a frame that falls through to tier 4 costs roughly the sum of all tiers plus detection.
 
-Fast-ALPR ONNX providers: everything `onnxruntime.get_available_providers()` reports except `CoreMLExecutionProvider`. **No confidence floor** is applied to Fast-ALPR output — plate validity is the only gate.
+Fast-ALPR ONNX providers: everything `onnxruntime.get_available_providers()` reports except `CoreMLExecutionProvider`.
+
+Fast-ALPR reads (tiers 1 and 2) that are not already a valid plate as read:
+- **Cross-check:** the same plate crop (padded 5%) is re-read by RapidOCR recognition only (no detection; split at mid-height into two rows when narrower than 2.5:1). If RapidOCR's text contains a valid plate verbatim and is within 2 edits of the Fast-ALPR read, that plate is used. About 60–120 ms on the Pi, only for these reads.
+- **Confidence floor:** otherwise a read shorter than 10 characters is dropped when any character, or the first pad slot, scores below 0.5 (for a read that is already valid, the two state letters are exempt). A dropped read lets a later tier try.
 
 **RapidOCR flow** (`app/services/ocr/extractor.py`, `spatial/`), Det/Cls/Rec all on OpenVINO with `inference_num_threads=4`, under one global lock:
 1. Drop tokens with score < 0.20; strip to `[A-Z0-9]`; drop chunks < 2 chars, decal words, phone numbers.

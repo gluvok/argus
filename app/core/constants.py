@@ -29,6 +29,11 @@ YOLO_AGNOSTIC_NMS = True
 
 # Fast-ALPR reads shorter than a full plate are dropped when any character scores below this (see runner._calc_conf).
 FAST_ALPR_MIN_CHAR_CONF = 0.5
+# A Fast-ALPR read that needs repair is re-read by RapidOCR on the same plate crop; that read is used only within
+# this many edits of the Fast-ALPR one (a wider gap means the two engines read different text).
+CROSS_CHECK_MAX_EDITS = 2
+# Plate crops narrower than this width:height are treated as two-line and read row by row.
+TWO_LINE_MAX_ASPECT = 2.5
 
 # Spatial Geometry Filtering
 MIN_VEHICLE_BOX_AREA_RATIO = 0.01

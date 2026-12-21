@@ -9,9 +9,11 @@ from app.services.plate_rules.parser import (
     parse_plate_info,
 )
 from app.services.plate_rules.resolver import is_non_decal, resolve_plate_from_text
+from app.services.plate_rules.similarity import edit_distance
 
 __all__ = [
     "alnum_upper",
+    "edit_distance",
     "is_decal_word",
     "is_non_decal",
     "is_phone_number",

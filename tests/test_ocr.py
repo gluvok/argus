@@ -1,11 +1,15 @@
 """Dedicated coverage for PlateRecognizer OCR-token parsing and plate extraction logic."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
 
 from app.schemas import PlateCandidate
 from app.services.image_processing import load_rgb
 from app.services.ocr import OCRToken, PlateRecognizer
-from app.services.ocr.rapidocr import run_rapidocr_inference
+from app.services.ocr.rapidocr import run_rapidocr_inference, run_rapidocr_rec_only
 from app.services.ocr.spatial import (
     build_spatial_pairs,
     collect_candidates,
@@ -223,3 +227,17 @@ def test_suppress_overlapping_candidates():
     selected = suppress_overlapping_candidates([cand1, cand2, cand3, cand4])
     assert len(selected) == 2
     assert [c.info["plate"] for c in selected] == ["RJ09GA0165", "DL01AB1234"]
+
+
+def test_rec_only_cross_check_does_not_switch_off_detection_for_later_calls():
+    """RapidOCR keeps per-call stage flags on the shared engine; full OCR must still detect after a rec-only call."""
+    calls = []
+
+    def engine(img, **flags):
+        calls.append(flags)
+        return SimpleNamespace(txts=("HR69", "F7084"), scores=(0.9, 0.9), boxes=None)
+
+    run_rapidocr_rec_only(np.zeros((80, 100, 3), dtype=np.uint8), engine_getter=lambda: engine)
+    run_rapidocr_inference(Image.new("RGB", (100, 80)), engine_getter=lambda: engine)
+    assert [c["use_det"] for c in calls] == [False, False, True]  # two rows of a two-line crop, then full OCR
+    assert all(c["use_rec"] for c in calls)

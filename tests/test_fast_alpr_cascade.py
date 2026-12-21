@@ -281,3 +281,22 @@ def test_fast_alpr_short_reads_gated_on_weakest_character(text, conf, expected):
 
     got = _calc_conf(SimpleNamespace(text=text, confidence=conf))
     assert got == expected if expected is None else got == pytest.approx(expected, abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("fa_raw", "rec", "expected"),
+    [
+        ("HR6957084", "HR69F7084", "HR69F7084"),  # 17.jpg: RapidOCR fixes a misread Fast-ALPR would repair wrongly
+        ("HR58D358", "DHR58D3586", "HR58D3586"),  # 33.jpg: stray characters around the plate are fine
+        ("D41LAE1928", "DLILAE1928", None),  # 45.jpg: RapidOCR's read only becomes a plate after repair
+        ("RE8948733", "HR89A8733", None),  # 25.jpg: three edits apart, the engines read different text
+        ("HR69", "HR69F7084", None),  # too short to cross-check
+    ],
+)
+def test_cross_check_accepts_only_agreeing_verbatim_reads(fa_raw, rec, expected):
+    from app.services.ocr.fast_alpr.crosscheck import cross_check
+
+    img = np.zeros((100, 300, 3), dtype=np.uint8)
+    bbox = SimpleNamespace(x1=50, y1=30, x2=250, y2=70)
+    with patch("app.services.ocr.fast_alpr.crosscheck.run_rapidocr_rec_only", return_value=rec):
+        assert cross_check(img, bbox, fa_raw) == expected

@@ -253,6 +253,7 @@ _EXPECTED_ACTIVE_FILES = {
     "services/ocr/__init__.py",
     "services/ocr/extractor.py",
     "services/ocr/fast_alpr/__init__.py",
+    "services/ocr/fast_alpr/crosscheck.py",
     "services/ocr/fast_alpr/engine.py",
     "services/ocr/fast_alpr/padding.py",
     "services/ocr/fast_alpr/runner.py",
@@ -285,6 +286,7 @@ _EXPECTED_ACTIVE_FILES = {
     "services/plate_rules/normalizers.py",
     "services/plate_rules/parser.py",
     "services/plate_rules/resolver.py",
+    "services/plate_rules/similarity.py",
     "services/plate_rules/states.py",
 }
 

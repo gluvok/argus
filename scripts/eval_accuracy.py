@@ -16,19 +16,10 @@ from pathlib import Path
 
 from app.core.logging import logger
 from app.services.pipeline import recognize_plate_image
+from app.services.plate_rules import edit_distance
 
 LABELS = Path("tests/images/labels.csv")
 _TIER_LINE = re.compile(r"Tier (\d) matched")
-
-
-def levenshtein(a: str, b: str) -> int:
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        cur = [i]
-        for j, cb in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
-        prev = cur
-    return prev[-1]
 
 
 def outcome(gold: list[str], pred: list[str]) -> str:
@@ -67,7 +58,7 @@ def evaluate(labels: Path = LABELS) -> list[dict]:
         rows.append({
             "file": r["file"], "scope": r["scope"], "gold": gold, "pred": pred,
             "tier": tier["n"] if pred else None, "outcome": outcome(gold, pred),
-            "cer": levenshtein(pred[0] if pred else "", gold[0]) / len(gold[0]) if gold else None,
+            "cer": edit_distance(pred[0] if pred else "", gold[0]) / len(gold[0]) if gold else None,
             "ms": resp.execution_time_ms,
         })
     return rows
