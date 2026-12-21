@@ -159,7 +159,7 @@ sequenceDiagram
 ### 3.2 Stage 1 — vehicle detection (`app/services/detector/`)
 
 - Model: `YOLO("yolo26n_openvino_model")`, resolved **relative to the process CWD** (`/opt/argus` in production). COCO export, `imgsz=640`, `agnostic_nms=True`.
-- Classes kept: `1 bicycle`, `2 car`, `3 motorcycle`, `5 bus`, `7 truck`. Anything else (tractors, carts) yields zero vehicles, which is why full-frame tiers exist.
+- Classes kept: `2 car`, `5 bus`, `6 train`, `7 truck`. Two-wheelers are out of scope. `train` is kept because YOLO labels close-up truck fronts as trains; tier 1 reads those crops, but tier 3 skips them (RapidOCR misreads them, and tier 4's full frame reads them right). Anything else (tractors, carts) yields zero vehicles, which is why full-frame tiers exist.
 - Filters: `conf ≥ VEHICLE_CONF_THRESH (0.35)`; box area ≥ `MIN_VEHICLE_BOX_AREA_RATIO (0.01)` of the frame; both edges ≥ `MIN_CROP_EDGE_PX (8)` after clamping; at most `MAX_DETECTIONS (100)` raw detections considered.
 - Dedup: greedy by confidence, drop if IoU > `VEHICLE_IOU_THRESH (0.50)` or either box ≥70% contains the other. Output sorted by area desc ("closest first").
 - People: class `0 person` is counted (not cropped or deduplicated) with `conf ≥ HUMAN_CONF_THRESH (0.30)` and no area or edge filter, giving `human_count`. The model is called with `conf = min(VEHICLE_CONF_THRESH, HUMAN_CONF_THRESH)`, so lowering either threshold takes effect (Ultralytics' own default floor is 0.25).

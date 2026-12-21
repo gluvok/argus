@@ -270,20 +270,20 @@ def test_dual_pass_background_vehicle_and_foreground_plate(mock_yolo, mock_ocr_c
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
-def test_recognize_motorcycle_and_bicycle(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    crop_moto = Image.new("RGB", (50, 50))
-    crop_bike = Image.new("RGB", (50, 50))
+def test_rapidocr_crop_tier_with_two_vehicles(mock_yolo, mock_ocr_cls, sample_image_bytes):
+    crop_bus = Image.new("RGB", (50, 50))
+    crop_car = Image.new("RGB", (50, 50))
     detection = DetectionResult(
         vehicles=[
             DetectedVehicle(
-                vehicle_type="motorcycle",
+                vehicle_type="bus",
                 box=(0, 0, 50, 50),
-                crop=crop_moto,
+                crop=crop_bus,
             ),
             DetectedVehicle(
-                vehicle_type="bicycle",
+                vehicle_type="car",
                 box=(50, 50, 100, 100),
-                crop=crop_bike,
+                crop=crop_car,
             ),
         ],
     )
@@ -296,7 +296,7 @@ def test_recognize_motorcycle_and_bicycle(mock_yolo, mock_ocr_cls, sample_image_
         [],
     ]
 
-    resp = recognize_plate_image(sample_image_bytes, filename="two_wheelers.jpg")
+    resp = recognize_plate_image(sample_image_bytes, filename="two_vehicles.jpg")
     assert len(resp.results) == 1
     assert resp.results[0].plate == "MH14AB1234"
 
@@ -306,7 +306,7 @@ def test_recognize_motorcycle_and_bicycle(mock_yolo, mock_ocr_cls, sample_image_
         [],
     ]
     with patch.object(settings, "ENABLE_MULTI_VEHICLE_OCR", True):
-        resp_all = recognize_plate_image(sample_image_bytes, filename="two_wheelers.jpg")
+        resp_all = recognize_plate_image(sample_image_bytes, filename="two_vehicles.jpg")
         assert len(resp_all.results) == 1
         assert resp_all.results[0].plate == "MH14AB1234"
 
@@ -435,3 +435,21 @@ def test_near_duplicates_on_different_vehicles_are_kept():
 
     results = [PlateResult(plate="HR39G8733", vehicle_box=(0, 0, 10, 10)), PlateResult(plate="HR89G8733", vehicle_box=(20, 0, 30, 10))]
     assert len(merge_near_duplicates(results)) == 2
+
+
+@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
+@patch("app.services.pipeline.VehicleDetector.detect")
+def test_rapidocr_crop_tier_skips_train_boxes(mock_yolo, mock_ocr_cls, sample_image_bytes):
+    """Tier 3 does not read 'train' crops (48.jpg: RJ11ZGC1682); tier 4's full frame reads the plate."""
+    mock_yolo.return_value = DetectionResult(
+        vehicles=[DetectedVehicle(vehicle_type="train", box=(0, 0, 40, 40), crop=Image.new("RGB", (40, 40)))],
+    )
+    mock_ocr_cls.return_value.recognize.side_effect = [[{"plate": "RJ11GC1682", "box": (1, 1, 5, 5)}]]
+    with (
+        patch("app.services.pipeline.orchestrator.FastALPROCREngine.scan_crops", return_value=[]),
+        patch("app.services.pipeline.orchestrator.FastALPROCREngine.scan_full_frame", return_value=[]),
+    ):
+        resp = recognize_plate_image(sample_image_bytes, filename="48.jpg")
+    assert [r.plate for r in resp.results] == ["RJ11GC1682"]
+    assert resp.results[0].vehicle_box is None  # came from the full frame, the only RapidOCR call
+    assert mock_ocr_cls.return_value.recognize.call_count == 1

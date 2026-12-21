@@ -10,6 +10,7 @@ from app.core.exceptions import ANPRServiceError
 from app.core.logging import logger
 from app.schemas import PlateResult, RecognitionResponse
 from app.services.detector import VehicleDetector
+from app.services.detector.constants import RAPIDOCR_SKIP_VEHICLE_TYPES
 from app.services.image_processing import decode_image, load_rgb
 from app.services.ocr.strategies import FastALPROCREngine, RapidOCREngine
 from app.services.pipeline.helpers import _resolve_bytes, merge_near_duplicates
@@ -52,9 +53,9 @@ def _execute_cascade(prepared_img: Image.Image, filename: str) -> tuple[list[Pla
         return plates, humans
 
     rapid_ocr = RapidOCREngine()
-    if vehicles:
-        logger.info(f"[pipeline] Tier 3: Scanning {len(vehicles)} vehicle crop(s) via RapidOCR")
-        if results := rapid_ocr.scan_crops(vehicles):
+    if rapid_vehicles := [v for v in vehicles if v.vehicle_type not in RAPIDOCR_SKIP_VEHICLE_TYPES]:
+        logger.info(f"[pipeline] Tier 3: Scanning {len(rapid_vehicles)} vehicle crop(s) via RapidOCR")
+        if results := rapid_ocr.scan_crops(rapid_vehicles):
             logger.info(f"[pipeline] Tier 3 matched {len(results)} plate(s): {[r.plate for r in results]}")
             return results, humans
 

@@ -56,3 +56,16 @@ def test_bounding_box_area_contains_iou():
     assert box.iou(identical) == 1.0
     disjoint = BoundingBox(200, 200, 300, 300)
     assert box.iou(disjoint) == 0.0
+
+
+def test_commercial_vehicle_classes_only():
+    """Two-wheelers are dropped; YOLO's 'train' (close-up truck fronts) is kept as a vehicle."""
+    import numpy as np
+
+    from app.services.detector.parser import parse_detections
+
+    cls_ids = np.array([1, 3, 6])  # bicycle, motorcycle, train
+    confs = np.array([0.9, 0.9, 0.8])
+    xyxy = np.array([[0, 0, 100, 100], [200, 0, 300, 100], [0, 200, 400, 600]])
+    vehicles = parse_detections(cls_ids, confs, xyxy, 640, 640, 0.35)
+    assert [t for t, _ in vehicles] == ["train"]
