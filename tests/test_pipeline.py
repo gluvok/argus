@@ -6,7 +6,7 @@ from PIL import Image
 
 from app.core.config import settings
 from app.core.exceptions import ANPRServiceError, InvalidImageError
-from app.schemas import DetectedVehicle, DetectionResult
+from app.schemas import DetectedVehicle, DetectionResult, PlateResult
 from app.services.pipeline import recognize_plate_image, validate_plate_results
 from app.services.pipeline.helpers import _resolve_bytes
 
@@ -411,3 +411,27 @@ def test_closest_vehicle_fallback_to_second_closest(mock_yolo, mock_ocr_cls, sam
     assert mock_ocr.recognize.call_count == 2
     assert len(resp.results) == 1
     assert resp.results[0].plate == "UP16AB1234"
+
+
+@pytest.mark.parametrize(
+    ("plates", "expected"),
+    [
+        (["HR39G8733", "HR89G8733"], ["HR39G8733"]),  # 25.jpg: painted copy read with 3->8
+        (["HR63D4286", "HR63G4886"], ["HR63D4286"]),  # 41.jpg
+        (["DL1MA0230", "DL1HA0230"], ["DL1MA0230"]),  # 53.jpg
+        (["RJ43GA2012", "RJ43GA2013"], ["RJ43GA2012", "RJ43GA2013"]),  # fleet trucks: only the number differs
+        (["HR39G8733", "UP39G8733"], ["HR39G8733", "UP39G8733"]),  # different states
+    ],
+)
+def test_near_duplicate_plates_from_one_frame_are_merged(plates, expected):
+    from app.services.pipeline.helpers import merge_near_duplicates
+
+    results = [PlateResult(plate=p) for p in plates]
+    assert [r.plate for r in merge_near_duplicates(results)] == expected
+
+
+def test_near_duplicates_on_different_vehicles_are_kept():
+    from app.services.pipeline.helpers import merge_near_duplicates
+
+    results = [PlateResult(plate="HR39G8733", vehicle_box=(0, 0, 10, 10)), PlateResult(plate="HR89G8733", vehicle_box=(20, 0, 30, 10))]
+    assert len(merge_near_duplicates(results)) == 2

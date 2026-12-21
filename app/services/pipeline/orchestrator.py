@@ -12,12 +12,13 @@ from app.schemas import PlateResult, RecognitionResponse
 from app.services.detector import VehicleDetector
 from app.services.image_processing import decode_image, load_rgb
 from app.services.ocr.strategies import FastALPROCREngine, RapidOCREngine
-from app.services.pipeline.helpers import _resolve_bytes
+from app.services.pipeline.helpers import _resolve_bytes, merge_near_duplicates
 
 
 def _build_response(results: list[PlateResult], start_time: float, human_count: int) -> RecognitionResponse:
     """Assemble RecognitionResponse containing plate results with execution latency."""
     elapsed = round((time.perf_counter() - start_time) * 1000, 2)
+    results = merge_near_duplicates(results)
     for r in results:
         r.execution_time_ms = elapsed
     return RecognitionResponse(results=results, human_count=human_count, execution_time_ms=elapsed)

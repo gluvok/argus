@@ -52,7 +52,7 @@ EXIF orientation is applied before inference. The filename is only used for logg
 
 Not in the response: per-plate confidence, plate bounding box, state name, which tier matched, raw OCR text. RapidOCR computes `state`/`confidence`/`box`/`raw_text` internally but `PlateResult` drops them. A consumer needing them requires a schema change in Argus.
 
-**Ordering.** Tier 1/3: vehicle order (largest box area first), then engine-candidate order within a vehicle. Tier 2: Fast-ALPR candidates by mean character confidence desc. Tier 4: RapidOCR candidate rank (§3.3). With the default `ENABLE_MULTI_VEHICLE_OCR=false`, crop tiers return plates from **only the first vehicle that yields one** — for a weighbridge with one vehicle, `results[0]` is the answer.
+**Ordering.** Tier 1/3: vehicle order (largest box area first), then engine-candidate order within a vehicle. Tier 2: Fast-ALPR candidates by mean character confidence desc. Tier 4: RapidOCR candidate rank (§3.3). With the default `ENABLE_MULTI_VEHICLE_OCR=false`, crop tiers return plates from **only the first vehicle that yields one** — for a weighbridge with one vehicle, `results[0]` is the answer. Near-duplicate plates from the same vehicle box (or the same full frame) are merged, keeping the first: same state and at most 2 edits apart, unless only the 4-digit number differs (fleet trucks with consecutive numbers are both kept).
 
 **Response header** on every response: `X-Process-Time-Ms: <float>` — full middleware round-trip including queueing.
 
