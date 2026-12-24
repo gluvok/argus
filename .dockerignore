@@ -1,7 +1,3 @@
-# Allowlist: only what the Dockerfile copies.
-*
-!pyproject.toml
-!uv.lock
-!app
-!yolo26n_openvino_model
+.git
+.venv
 **/__pycache__
