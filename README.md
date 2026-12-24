@@ -109,28 +109,45 @@ curl http://127.0.0.1:8000/health
 
 ## Deploying to the Raspberry Pi 5
 
+Every green build of `main` publishes an arm64 image to `ghcr.io/gluvok/argus`. The Pi runs it with Podman (5.0 or newer) as a systemd service, and Podman updates it from there.
+
+GitHub creates the package as private. After the first publish, make it public once under the gluvok organisation's **Packages → argus → Package settings → Change visibility**, so the Pi can pull without logging in.
+
+One-time setup on the Pi:
+
 ```bash
-uv run python scripts/deploy.py --dry-run                   # print every command
-uv run python scripts/deploy.py --host gluvok@hermes.local  # deploy
+sudo podman pull ghcr.io/gluvok/argus:latest          # check that the Pi can reach the image first
+
+# Only if Argus was installed by the old deploy.py: its unit would override this one.
+# Settings in /opt/argus/.env are not read any more; see "Settings on the Pi" below.
+sudo systemctl disable --now argus && sudo rm /etc/systemd/system/argus.service
+
+sudo mkdir -p /etc/containers/systemd
+sudo curl -fsSL -o /etc/containers/systemd/argus.container \
+  https://raw.githubusercontent.com/gluvok/argus/main/deploy/argus.container
+sudo systemctl daemon-reload
+sudo systemctl start argus                            # also starts on every boot from now on
+sudo systemctl enable --now podman-auto-update.timer  # checks for a new image daily, around midnight
 ```
 
-The script makes four SSH passes to the Pi:
-
-1. Prepare `/opt/argus`.
-2. `rsync` the repo, including the model weights in `yolo26n_openvino_model/`.
-3. Run `uv sync` and compile `app/` with Nuitka into a native extension (`app.*.so`), then **delete all `.py` source** from the device.
-4. Install and restart `argus.service`, which binds `127.0.0.1:8000` with `Restart=always`.
-
-Full details are in [docs/argus-spec.md §6](docs/argus-spec.md#6-edge-deployment-raspberry-pi-5).
-
-Separately, merges to `main` trigger `.github/workflows/nuitka.yml`. It builds the same `.so` for arm64 and force-pushes it to the `release` branch.
-
-On the Pi:
+An update restarts the service. If the new version doesn't answer `/health`, Podman goes back to the previous image. Changes to `argus.container` itself are not picked up automatically: download it again, then run `sudo systemctl daemon-reload && sudo systemctl restart argus`.
 
 ```bash
+sudo podman auto-update      # update now instead of waiting for the timer
 systemctl status argus
 journalctl -u argus -f
 ```
+
+**Settings on the Pi** go in `/etc/containers/systemd/argus.container.d/local.conf`, which survives re-downloading the unit. Apply them with the same `daemon-reload` and `restart`.
+
+```ini
+[Container]
+Environment=ENABLE_MULTI_VEHICLE_OCR=true
+# Stay on one version instead of following latest (full commit SHA):
+# Image=ghcr.io/gluvok/argus:<commit-sha>
+```
+
+Full details are in [docs/argus-spec.md §6](docs/argus-spec.md#6-edge-deployment-raspberry-pi-5).
 
 ---
 
@@ -138,7 +155,7 @@ journalctl -u argus -f
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR tier failed` | Fast-ALPR models failed to download on first start | Give the Pi internet once and restart the service, or pre-seed `~/.cache/open-image-models` and `~/.cache/fast-plate-ocr` for the service user |
+| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR tier failed` | Running from source: Fast-ALPR models failed to download on first start (the container image has them built in) | Connect to the internet once and restart, or pre-seed `~/.cache/open-image-models` and `~/.cache/fast-plate-ocr` |
 | `200` with `results: []` on a clear plate | Plate format not supported (e.g. BH-series), or the text was filtered as a decal | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
 | Requests queue up under load | Only 4 inferences run at once (`MAX_CONCURRENT_INFERENCES`) | Send one request per camera trigger; set a client timeout |
 | Can't reach the service from another machine | Bound to loopback by design | Call it from the same host |

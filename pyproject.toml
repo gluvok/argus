@@ -17,13 +17,15 @@ dependencies = [
     "pydantic>=2.13.4",
     "pydantic-settings>=2.15.0",
     "rapidocr>=3.9.2",
+    # Pulled in by ultralytics; listed so [tool.uv.sources] can pick the CPU-only Linux builds.
+    "torch>=2.15.0",
+    "torchvision>=0.29.0",
     "ultralytics>=8.4.106",
 ]
 
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
-    "nuitka>=4.2.1",
     "onnx>=1.23.1",
     "onnxslim>=0.1.97",
     "pytest>=8.0.0",
@@ -31,6 +33,20 @@ dev = [
     "ruff>=0.16.4",
     "ty>=0.0.74",
 ]
+
+[tool.uv]
+# ultralytics and rapidocr also ask for the desktop opencv-python. It overwrites the headless
+# build's cv2 and needs X11 libraries that servers and the container image don't have.
+override-dependencies = ["opencv-python ; sys_platform != 'linux'"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.fastapi]
 entrypoint = "app.server:app"

@@ -1,6 +1,6 @@
 # Argus — Developer & Agent Guide
 
-ANPR (Indian number plate) microservice for weighbridge gatekeeping. One FastAPI process, CPU-only inference, deployed as a Nuitka-compiled `.so` on a Raspberry Pi 5 bound to `127.0.0.1:8000`. Behavioural rules for agents live in [AGENTS.md](AGENTS.md) (think first, surgical diffs, verification loop) — they apply here too. The integration contract for Hermes/Janus lives in [docs/argus-spec.md](docs/argus-spec.md).
+ANPR (Indian number plate) microservice for weighbridge gatekeeping. One FastAPI process, CPU-only inference, deployed as an arm64 container (`ghcr.io/gluvok/argus`) that Podman runs on a Raspberry Pi 5, published on `127.0.0.1:8000`. Behavioural rules for agents live in [AGENTS.md](AGENTS.md) (think first, surgical diffs, verification loop) — they apply here too. The integration contract for Hermes/Janus lives in [docs/argus-spec.md](docs/argus-spec.md).
 
 ## Stack (only what shapes the code)
 
@@ -14,7 +14,7 @@ ANPR (Indian number plate) microservice for weighbridge gatekeeping. One FastAPI
 | Config | `pydantic-settings`, reads `.env` from CWD; one flag: `ENABLE_MULTI_VEHICLE_OCR` (default `false`) | `app/core/config.py`, `.env.example` |
 | Tunables | Plain module constants (thresholds, limits, host/port) — not env-driven | `app/core/constants.py` |
 | Logging | `loguru` re-exported as `app.core.logging.logger` | |
-| Dev tooling | `ruff` (adds `T20` no-print, `FAST`), `ty`, `pytest` + `pytest-cov`, `nuitka` | `[dependency-groups].dev` |
+| Dev tooling | `ruff` (adds `T20` no-print, `FAST`), `ty`, `pytest` + `pytest-cov` | `[dependency-groups].dev` |
 
 ## Commands
 
@@ -25,8 +25,7 @@ uv run fastapi run --host 127.0.0.1       # prod-mode locally
 uv run pytest tests/ -v                   # full suite (loads real models; slow first run)
 uv run ruff check --fix && uv run ty check && uv run pytest   # required loop before commit/push (AGENTS.md §5)
 uv run python test_direct.py              # accuracy/latency benchmark over tests/images → benchmark_report.md
-uv run python scripts/deploy.py --dry-run # print the Pi deploy commands
-uv run python scripts/deploy.py --host gluvok@hermes.local
+podman build -t argus .                    # build the production image locally
 git config core.hooksPath .githooks       # enable .githooks/pre-push (ruff → ty → pytest)
 ```
 
@@ -44,7 +43,8 @@ app/services/detector/     Stage 1: YOLO26 vehicle detection, clamp/dedup/sort
 app/services/ocr/          Stage 2: strategies/ (FastALPROCREngine, RapidOCREngine), spatial/ (RapidOCR token pairing)
 app/services/pipeline/     orchestrator.py = the 4-tier cascade + response building; helpers.py resolves path/bytes input
 app/services/plate_rules/  Indian plate normalisation + validation (expander, normalizers, parser, resolver, filters)
-scripts/                   deploy.py (driver) + deploy_commands.py (pure, unit-tested command templates)
+Dockerfile, .dockerignore  production image (allowlisted build context, models baked in)
+deploy/argus.container     Podman Quadlet unit for the Pi
 ```
 
 ## Request path in one breath
@@ -77,12 +77,12 @@ Crop scans stop at the first vehicle that yields a plate unless `ENABLE_MULTI_VE
 
 - `tests/test_*.py`, fixtures in `tests/conftest.py` (`client` = `TestClient(app)`, synthetic JPEG/PNG bytes; forces `ENABLE_MULTI_VEHICLE_OCR=False` per test).
 - Real-image fixtures: `tests/images/1.jpg` … `57.jpg`.
-- `tests/test_deploy.py` covers the deploy command templates; PR #28 adds guards that `run.sh` and the systemd unit never bind `0.0.0.0`.
+- `tests/test_deploy.py` guards that the Quadlet unit publishes on loopback only and tracks the GHCR image.
 - Coverage source is `app` (`uv run pytest --cov`).
 
 ## Deployment (summary — details in the spec)
 
-`scripts/deploy.py` runs 4 SSH stages against the Pi: prep `/opt/argus` (+ ccache, uv) → `rsync --delete` repo incl. `yolo26n_openvino_model/` → `uv sync` + `nuitka --module --include-package=app` → move `app*.so` to `/opt/argus`, write `run.sh`, **delete all `.py` source** → install `argus.service` (`Restart=always`, `RestartSec=5`). CI (`.github/workflows/nuitka.yml`) builds the same `.so` on `ubuntu-26.04-arm` after green CI on `main` and force-pushes an orphan `release` branch.
+CI (`.github/workflows/ci.yml`, job `image`) builds the arm64 image after the tests pass and pushes `ghcr.io/gluvok/argus` (`latest` + the commit SHA). It runs on `main` only. On the Pi, `deploy/argus.container` runs it under systemd and `podman-auto-update.timer` pulls a new `latest` daily, rolling back if `/health` never answers. Linux uses CPU-only `torch` wheels via `[tool.uv.sources]`; without that the image would pull in CUDA.
 
 ## Where to look
 
@@ -94,4 +94,4 @@ Crop scans stop at the first vehicle that yields a plate unless `ENABLE_MULTI_VE
 | Change tier order / fallback rules | `app/services/pipeline/orchestrator.py` |
 | Fix a misread state code / char confusion | `app/services/plate_rules/corrections.py`, `char_maps.py` |
 | Filter a new decal word | `app/services/plate_rules/decals.py` |
-| Change deploy/systemd | `scripts/deploy_commands.py` + `tests/test_deploy.py` |
+| Change the image / deployment | `Dockerfile`, `.github/workflows/ci.yml`, `deploy/argus.container` + `tests/test_deploy.py` |

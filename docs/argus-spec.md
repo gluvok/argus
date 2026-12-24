@@ -4,7 +4,7 @@
 |---|---|
 | Service | Argus ANPR Microservice (`pyproject.toml` `name = "argus"`, `version = "0.1.0"`) |
 | Source of truth | `app/` — derived from code at `main` `1b4e1b9`, 2026-11-21 |
-| Consumers | Hermes (runs on the same Pi host; default deploy target `gluvok@hermes.local`), Janus |
+| Consumers | Hermes (runs on the same Pi host), Janus |
 | Transport | HTTP/1.1 REST, JSON responses, `multipart/form-data` request |
 | Bind | `127.0.0.1:8000` — loopback only, consumers must be on the same host |
 | Auth | None. Isolation relies entirely on the loopback bind. |
@@ -158,7 +158,7 @@ sequenceDiagram
 
 ### 3.2 Stage 1 — vehicle detection (`app/services/detector/`)
 
-- Model: `YOLO("yolo26n_openvino_model")`, resolved **relative to the process CWD** (`/opt/argus` in production). COCO export, `imgsz=640`, `agnostic_nms=True`.
+- Model: `YOLO("yolo26n_openvino_model")`, resolved **relative to the process CWD** (`/app` in the container). COCO export, `imgsz=640`, `agnostic_nms=True`.
 - Classes kept: `1 bicycle`, `2 car`, `3 motorcycle`, `5 bus`, `7 truck`. Anything else (tractors, carts) yields zero vehicles, which is why full-frame tiers exist.
 - Filters: `conf ≥ VEHICLE_CONF_THRESH (0.35)`; box area ≥ `MIN_VEHICLE_BOX_AREA_RATIO (0.01)` of the frame; both edges ≥ `MIN_CROP_EDGE_PX (8)` after clamping; at most `MAX_DETECTIONS (100)` raw detections considered.
 - Dedup: greedy by confidence, drop if IoU > `VEHICLE_IOU_THRESH (0.50)` or either box ≥70% contains the other. Output sorted by area desc ("closest first").
@@ -219,26 +219,21 @@ Not supported: BH-series (`22BH1234AA`), temporary/trade, diplomatic, and non-In
 | `ENABLE_MULTI_VEHICLE_OCR` | env or `.env` in CWD (`pydantic-settings`, `extra="ignore"`) | `false` | `true` → crop tiers scan every vehicle and return all distinct plates instead of stopping at the first vehicle with a hit |
 | `YOLO_CONFIG_DIR` | set by `app/core/constants.py` at import | `<CWD>/.cache/ultralytics` | isolates Ultralytics settings |
 
-Everything else (thresholds, limits, host, port) is a code constant in `app/core/constants.py` and requires a redeploy. `deploy.py` excludes `.env*` from rsync, so a Pi `.env` must be created on-device at `/opt/argus/.env`.
+Everything else (thresholds, limits, host, port) is a code constant in `app/core/constants.py` and requires a redeploy. On the Pi, set the flag with an `Environment=` line under `[Container]` in `/etc/containers/systemd/argus.container.d/local.conf`, then `daemon-reload` and restart.
 
 ---
 
 ## 6. Edge deployment (Raspberry Pi 5)
 
-`uv run python scripts/deploy.py --host gluvok@hermes.local` (default host; `--dry-run` prints commands). The systemd `User=` is the part of `--host` before `@`, else `$USER`. Stages (`scripts/deploy_commands.py`):
+Argus ships as an arm64 container image, `ghcr.io/gluvok/argus`, that Podman (5.0 or newer) runs as a rootful systemd service on the Pi. Setup commands are in the [README](../README.md#deploying-to-the-raspberry-pi-5).
 
-1. **Prep** (`ssh -t`): create and chown `/opt/argus`; install `ccache` via apt if missing; install `uv` if missing.
-2. **Sync**: `rsync -avz --delete` repo root → `/opt/argus/`, excluding `.venv`, `.env*`, `__pycache__`, `.git`, `tests`, `docs`, `debug_crops`, `debug_output`, `.cache`, `.coverage`, `.pytest_cache`, `.ruff_cache`, `compiled_dist`, `dist`. This ships `yolo26n_openvino_model/` (`yolo26n.xml`, `yolo26n.bin`, `metadata.yaml`), `yolo26n.onnx`, `pyproject.toml`, `uv.lock`.
-3. **Compile**: `uv sync` (on the Pi, dev group included, so Nuitka is present), then
-   `uv run python -m nuitka --module --include-package=app --nofollow-imports --remove-output --lto=yes --python-flag=no_docstrings --output-dir=/opt/argus/dist app`.
-   The whole `app` package becomes one native CPython extension (`app.cpython-*.so`); third-party packages stay as normal wheels in `.venv` (`--nofollow-imports`). The step moves `app*so` to `/opt/argus/`, writes `run.sh` (`exec /opt/argus/.venv/bin/fastapi run --host 127.0.0.1 --port 8000`), then **deletes** `app/`, `dist/`, `tests/`, `docs/`, `debug_crops/`, `scripts/` and every top-level `*.py`. `fastapi run` finds `app.server:app` via `[tool.fastapi]` in the retained `pyproject.toml`; `import app` resolves to the `.so`.
-4. **Service**: render `dist/argus.service` locally → `scp` to `/tmp` → move to `/etc/systemd/system/argus.service` → `daemon-reload`, `enable --now`, `restart`.
+**Image** (`Dockerfile`): Python 3.14 slim, runtime dependencies only (CPU-only `torch`), `app/`, `yolo26n_openvino_model/`, and the Fast-ALPR models, downloaded at build time (RapidOCR's come with its package). The build fails if any engine doesn't load. The container needs no internet to start. It runs from `/app`.
 
-Unit (`generate_systemd_unit`): `Type=simple`, `WorkingDirectory=/opt/argus`, `ExecStart=/opt/argus/run.sh`, `Restart=always`, `RestartSec=5`, `Environment=PYTHONUNBUFFERED=1`, `After=network.target`, `WantedBy=multi-user.target`. Loopback-only binding is guarded by tests in `tests/test_deploy.py` added in PR #28 (pending merge).
+**Publishing** (`.github/workflows/ci.yml`, job `image`): once lint, types and tests pass, the image is built on `ubuntu-26.04-arm` and pushed as `latest` and as the full commit SHA. This runs only on `main` (on a push or a manual run). Re-running an old build moves `latest` back to that commit.
 
-**Model weights not in the repo:** Fast-ALPR downloads its plate detector and OCR model on first initialisation into `~/.cache/open-image-models/` and `~/.cache/fast-plate-ocr/` of the service user. The Pi needs internet on first start, or those directories must be pre-seeded. If the download fails, warm-up logs a warning, `/health` stays `healthy`, and every `/recognize` logs a Fast-ALPR `ERROR` and answers from the slower RapidOCR tiers (tier 3/4 latency, lower accuracy) until the models are available.
+**Service** (`deploy/argus.container`, a Podman Quadlet unit in `/etc/containers/systemd/`): systemd generates `argus.service` from it. The app listens on `0.0.0.0` inside the container's own network, and `PublishPort=127.0.0.1:8000:8000` keeps it loopback-only on the host (guarded by `tests/test_deploy.py`). `Restart=always`, `RestartSec=5`.
 
-**CI release path** (`.github/workflows/nuitka.yml`): after `CI` succeeds on `main` (or on a `v*` tag / manual run), the same Nuitka command runs on `ubuntu-26.04-arm` and an orphan `release` branch is force-pushed with `app.*.so`, `pyproject.toml`, `uv.lock`, `README.md`, `.python-version`, `yolo26n_openvino_model/`, `yolo26n.onnx`, and `scripts/`. `deploy.py` does not consume this branch — it compiles on-device.
+**Updates**: `podman-auto-update.timer` checks GHCR daily around midnight, pulls `latest` if it changed, and restarts the service. `Notify=healthy` means the unit counts as started only once `/health` answers; if it doesn't, Podman rolls back to the previous image. `/health` is static, so this catches a service that doesn't start, not one that reads plates badly.
 
 Operations (standard systemd, not wrapped by Argus): `systemctl status argus`, `journalctl -u argus -f`. Log lines are loguru: `Incoming request …`, `[pipeline] Tier N …`, `Completed request … (x ms)`.
 
