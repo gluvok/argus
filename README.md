@@ -155,7 +155,7 @@ Full details are in [docs/argus-spec.md §6](docs/argus-spec.md#6-edge-deploymen
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR tier failed` | Running from source: Fast-ALPR models failed to download on first start (the container image has them built in) | Connect to the internet once and restart, or pre-seed `~/.cache/open-image-models` and `~/.cache/fast-plate-ocr` |
+| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR tier failed` | Fast-ALPR models failed to download at startup. The container downloads them on every start; running from source, only on the first | Restore the internet connection and restart |
 | `200` with `results: []` on a clear plate | Plate format not supported (e.g. BH-series), or the text was filtered as a decal | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
 | Requests queue up under load | Only 4 inferences run at once (`MAX_CONCURRENT_INFERENCES`) | Send one request per camera trigger; set a client timeout |
 | Can't reach the service from another machine | Bound to loopback by design | Call it from the same host |

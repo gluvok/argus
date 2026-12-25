@@ -43,7 +43,7 @@ app/services/detector/     Stage 1: YOLO26 vehicle detection, clamp/dedup/sort
 app/services/ocr/          Stage 2: strategies/ (FastALPROCREngine, RapidOCREngine), spatial/ (RapidOCR token pairing)
 app/services/pipeline/     orchestrator.py = the 4-tier cascade + response building; helpers.py resolves path/bytes input
 app/services/plate_rules/  Indian plate normalisation + validation (expander, normalizers, parser, resolver, filters)
-Dockerfile, .dockerignore  production image (models baked in)
+Dockerfile, .dockerignore  production image (Fast-ALPR models download at container start)
 deploy/argus.container     Podman Quadlet unit for the Pi
 ```
 

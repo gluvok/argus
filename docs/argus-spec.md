@@ -227,7 +227,9 @@ Everything else (thresholds, limits, host, port) is a code constant in `app/core
 
 Argus ships as an arm64 container image, `ghcr.io/gluvok/argus`, that Podman (5.0 or newer) runs as a rootful systemd service on the Pi. Setup commands are in the [README](../README.md#deploying-to-the-raspberry-pi-5).
 
-**Image** (`Dockerfile`): Python 3.14 slim, runtime dependencies only (CPU-only `torch`), `app/`, `yolo26n_openvino_model/`, and the Fast-ALPR models, downloaded at build time (RapidOCR's come with its package). The build fails if any engine doesn't load. The container needs no internet to start. It runs from `/app`.
+**Image** (`Dockerfile`): Python 3.14 slim, runtime dependencies only (CPU-only `torch`), `app/` and `yolo26n_openvino_model/`; RapidOCR's models come with its package. It runs from `/app`.
+
+**Fast-ALPR models are not in the image.** The container downloads them (about 30 MB) on every start, because each restart creates a fresh container. If the download fails, `/health` stays `healthy` and `/recognize` answers from the RapidOCR tiers only, logging a Fast-ALPR `ERROR`, until they can be downloaded. The download has no timeout, and the server doesn't answer until it ends, so a stalled connection delays startup.
 
 **Publishing** (`.github/workflows/ci.yml`, job `image`): once lint, types and tests pass, the image is built on `ubuntu-26.04-arm` and pushed as `latest` and as the full commit SHA. This runs only on `main` (on a push or a manual run). Re-running an old build moves `latest` back to that commit.
 

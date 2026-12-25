@@ -200,3 +200,7 @@ debug_crops/
 # Scratch documentation
 docs/analysis/
 docs/plans/
+
+# Kaggle photos merged into tests/images (CC BY-NC-ND 4.0, saisirishan/indian-vehicle-dataset): keep them out
+# of this public repo. Photos already tracked stay tracked; add a new one of your own with `git add -f`.
+tests/images/*
