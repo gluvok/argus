@@ -18,7 +18,7 @@ async def recognize_plate(
     file: Annotated[UploadFile, File(description="Image file (JPEG, PNG, WebP, BMP)")],
     semaphore: InferenceSemaphore,
 ) -> RecognitionResponse:
-    """Process an uploaded vehicle image through the 4-Tier Cascaded ANPR Pipeline."""
+    """Read the Indian number plates in an uploaded image and count the people in it."""
     image_bytes = await file.read()
     async with semaphore:
         rgb_image = await asyncify(decode_image)(image_bytes, file.content_type)

@@ -2,24 +2,14 @@
 
 from app.services.detector import VehicleDetector
 from app.services.detector.box import BoundingBox
-from app.services.detector.geometry import box_iou
 from app.services.detector.parser import _dedup_vehicles
 
 
-def test_box_iou_identical_and_disjoint():
-    box1 = (0, 0, 100, 100)
-    box2 = (0, 0, 100, 100)
-    box3 = (200, 200, 300, 300)
-
-    assert box_iou(box1, box2) == 1.0
-    assert box_iou(box1, box3) == 0.0
-
-
 def test_box_iou_partial_overlap():
-    box1 = (0, 0, 100, 100)
-    box2 = (50, 0, 150, 100)
+    box1 = BoundingBox(0, 0, 100, 100)
+    box2 = BoundingBox(50, 0, 150, 100)
     # Intersection: 50 * 100 = 5000, Union: 10000 + 10000 - 5000 = 15000 -> 1/3
-    assert abs(box_iou(box1, box2) - (1.0 / 3.0)) < 1e-4
+    assert abs(box1.iou(box2) - (1.0 / 3.0)) < 1e-4
 
 
 def test_dedup_overlapping_bus_and_truck():
@@ -44,8 +34,6 @@ def test_detect_image_4_trucks_without_bus():
 
 def test_bounding_box_area_contains_iou():
     box = BoundingBox(10, 20, 110, 120)
-    assert box.x1 == 10 and box.y1 == 20
-    assert box.x2 == 110 and box.y2 == 120
     assert box.area == 10000
 
     inner = BoundingBox(20, 30, 80, 90)

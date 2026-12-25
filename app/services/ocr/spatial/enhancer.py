@@ -1,13 +1,13 @@
 """CLAHE contrast enhancement and resolution upscaling for low-contrast images."""
 
 from collections.abc import Callable
-from typing import Any
 
 import cv2
 import numpy as np
 from PIL import Image
 
 from app.core.logging import logger
+from app.services.plate_rules import PlateRead
 
 
 def enhance_contrast(img: Image.Image) -> Image.Image:
@@ -36,14 +36,12 @@ def enhance_contrast(img: Image.Image) -> Image.Image:
 
 
 def retry_contrast(
-    extract: Callable[[Image.Image], list[dict[str, Any]]],
+    extract: Callable[[Image.Image], list[PlateRead]],
     img: Image.Image,
-) -> list[dict[str, Any]] | None:
-    """Attempt contrast-enhanced OCR pass when initial extraction yields no plate."""
+) -> list[PlateRead]:
+    """Repeat the extraction on a contrast-enhanced image; empty if that fails or finds no plate."""
     try:
-        enh = extract(enhance_contrast(img))
-        if any(r.get("plate") for r in enh):
-            return enh
-    except (cv2.error, ValueError, RuntimeError, OSError, TypeError) as e:
-        logger.debug(f"Contrast fallback skipped: {e}")
-    return None
+        return extract(enhance_contrast(img))
+    except Exception as exc:  # noqa: BLE001  OpenVINO errors derive from Exception; the first read must survive them
+        logger.warning(f"Contrast retry failed: {exc}")
+        return []

@@ -7,32 +7,21 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from app.core.logging import logger
 from app.schemas import OCRToken
-from app.services.ocr.rapidocr.engine import get_rapidocr_engine
 from app.services.ocr.spatial.geometry import get_box_geometry
 
 _rapid_lock = threading.Lock()
 
 
-def run_rapidocr_inference(img_pil: Image.Image, engine_getter: Callable[[], Any] | None = None) -> list[OCRToken]:
+def run_rapidocr_inference(img_pil: Image.Image, engine: Callable[[np.ndarray], Any]) -> list[OCRToken]:
     """Execute RapidOCR engine and return bounding tokens sorted vertically."""
-    try:
-        eng = (engine_getter or get_rapidocr_engine)()
-        with _rapid_lock:
-            res = eng(np.array(img_pil))
-        txts = getattr(res, "txts", None) if res else None
-        scores = getattr(res, "scores", None) if res else None
-        if not txts or not scores:
-            return []
-        boxes = getattr(res, "boxes", None)
-        tokens: list[OCRToken] = []
-        for idx, (t, s) in enumerate(zip(txts, scores, strict=False)):
-            raw_b = boxes[idx] if (boxes is not None and idx < len(boxes)) else None
-            cx, cy, bbox = get_box_geometry(raw_b)
-            tokens.append(OCRToken(text=str(t), score=float(s), cx=cx, cy=cy, box=bbox))
-        tokens.sort(key=lambda x: x.cy if x.cy is not None else 9999.0)
-        return tokens
-    except (RuntimeError, ValueError, TypeError, IndexError, AttributeError, OSError) as e:
-        logger.error(f"[ocr/rapidocr] OCR execution failed: {e}")
+    with _rapid_lock:
+        res = engine(np.array(img_pil))
+    if not res.txts:
         return []
+    tokens = [
+        OCRToken(str(text), float(score), *get_box_geometry(box))
+        for text, score, box in zip(res.txts, res.scores, res.boxes, strict=True)
+    ]
+    tokens.sort(key=lambda t: t.cy)
+    return tokens

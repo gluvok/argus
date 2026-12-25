@@ -34,7 +34,7 @@ EXIF orientation is applied before inference. The filename is only used for logg
 ```json
 {
   "results": [
-    { "plate": "RJ09GA0165", "vehicle_box": [10, 10, 50, 50], "execution_time_ms": 31.42 }
+    { "plate": "RJ09GA0165", "vehicle_box": [10, 10, 50, 50], "execution_time_ms": 31.42, "matches_format": true }
   ],
   "human_count": 1,
   "execution_time_ms": 31.42
@@ -43,22 +43,23 @@ EXIF orientation is applied before inference. The filename is only used for logg
 
 | Field | Type | Semantics |
 |---|---|---|
-| `results` | `PlateResult[]` | Validated, de-duplicated plates. **Empty list = no plate found; still `200`.** |
-| `results[].plate` | `string` | Normalised Indian registration: uppercase `[A-Z0-9]`, no spaces/dashes, HSRP `IND` prefix stripped. Matches `INDIAN_PLATE_REGEX` (§3.4) with a known state code. |
-| `results[].vehicle_box` | `[x1, y1, x2, y2]` int, or `null` | Vehicle bounding box in original-image pixel coords (post-EXIF-rotation). `null` when the plate came from a full-frame tier (2 or 4). |
+| `results` | `PlateResult[]` | De-duplicated plates. **Empty list = no plate found; still `200`.** |
+| `results[].plate` | `string` | Normalised Indian registration: uppercase `[A-Z0-9]`, no spaces/dashes, HSRP `IND` prefix stripped. Matches a pattern in §3.4 with a known state code, unless `matches_format` is `false`. |
+| `results[].matches_format` | `bool` | `true` for a valid Indian plate. `false`: a plate was detected but its text matches no known format, and `plate` holds that text as read (`[A-Z0-9]`, 5+ characters). **Never treat it as a registration number.** Only sent when no valid plate was found, so it is always the single result. |
+| `results[].vehicle_box` | `[x1, y1, x2, y2]` int, or `null` | Vehicle bounding box in original-image pixel coords (post-EXIF-rotation). `null` when only a full-frame tier (2, 4 or 6) read the plate; a full-frame read that corrects a vehicle's plate keeps that vehicle's box. |
 | `results[].execution_time_ms` | `float` | Currently always equal to the top-level value (overwritten in `pipeline/orchestrator.py`). Not a per-plate timing. |
 | `human_count` | `int` | People (COCO `person`, confidence ≥ `HUMAN_CONF_THRESH` 0.30) anywhere in the frame, from the same YOLO pass as vehicle detection. Includes a driver visible through the windscreen and anyone beyond the platform. `0` when none. Independent of which tier read the plate and of `ENABLE_MULTI_VEHICLE_OCR`. |
 | `execution_time_ms` | `float` | Wall time of `recognize_plate_image` (the cascade), 2 dp. Excludes upload read, validation + decode, and semaphore queueing. |
 
-Not in the response: per-plate confidence, plate bounding box, state name, which tier matched, raw OCR text. RapidOCR computes `state`/`confidence`/`box`/`raw_text` internally but `PlateResult` drops them. A consumer needing them requires a schema change in Argus.
+Not in the response: per-plate confidence, plate bounding box, state name, which tier matched, raw OCR text. A consumer needing them requires a schema change in Argus.
 
-**Ordering.** Tier 1/3: vehicle order (largest box area first), then engine-candidate order within a vehicle. Tier 2: Fast-ALPR candidates by mean character confidence desc. Tier 4: RapidOCR candidate rank (§3.3). With the default `ENABLE_MULTI_VEHICLE_OCR=false`, crop tiers return plates from **only the first vehicle that yields one** — for a weighbridge with one vehicle, `results[0]` is the answer.
+**Ordering.** Tier 1/3: vehicle order (largest box area first), then engine-candidate order within a vehicle. Tier 2: Fast-ALPR candidates, least doubtful first, then by weakest-character confidence. Tier 4: RapidOCR candidate rank (§3.3). With the default `ENABLE_MULTI_VEHICLE_OCR=false`, crop tiers return plates from **only the first vehicle that yields one** — for a weighbridge with one vehicle, `results[0]` is the answer.
 
 **Response header** on every response: `X-Process-Time-Ms: <float>` — full middleware round-trip including queueing.
 
 ### 1.2 `GET /health`
 
-Static. `{"status": "healthy", "service": "Argus ANPR Microservice", "version": "dev"}` (see §1.3 for why `version` is `"dev"`). **Does not check that models loaded** — warm-up failures at startup are logged as warnings and the service still reports healthy. Liveness only; use one `POST /recognize` on a known image as a readiness probe.
+Static. `{"status": "healthy", "service": "Argus ANPR Microservice", "version": "dev"}` (see §1.3 for why `version` is `"dev"`). **Does not check that models loaded** — a model that fails to warm up at startup is logged at `ERROR` and the service still reports healthy. Liveness only; use one `POST /recognize` on a known image as a readiness probe.
 
 ### 1.3 `GET /`
 
@@ -132,24 +133,29 @@ sequenceDiagram
     D-->>O: vehicles sorted by box area desc
     alt vehicles found
         O->>F: Tier 1 · scan_crops(vehicles)
-        F->>P: resolve_plate_from_text(raw)
-        P-->>F: plate | None
+        F->>P: best_plate_read(raw)
+        P-->>F: PlateRead(plate, doubt) | None
         F-->>O: PlateResult[] (vehicle_box set)
     end
-    opt Tier 1 empty
+    opt no clean read (doubt 0) yet
         O->>F: Tier 2 · scan_full_frame(img)
-        F->>P: resolve_plate_from_text
-        F-->>O: hit → return immediately (vehicle_box null)
+        F->>P: best_plate_read
+        F-->>O: PlateResult[] (vehicle_box null)
     end
-    opt still empty and vehicles found
+    opt still no clean read and vehicles found
         O->>Q: Tier 3 · scan_crops(vehicles)
-        Q->>P: normalize_candidate_strings / parse_plate_info
+        Q->>P: best_plate_read
         Q-->>O: PlateResult[] (vehicle_box set)
     end
-    opt still empty
+    opt still no clean read
         O->>Q: Tier 4 · scan_full_frame(img)
         Q-->>O: PlateResult[] (vehicle_box null) or []
     end
+    opt still no clean read
+        O->>Q: Tiers 5, 6 · RapidOCR on the enlarged plate box
+        Q-->>O: PlateResult[]
+    end
+    Note over O: no clean read in any tier → least doubtful one of the leading vehicle, else the raw plate text
     O-->>R: RecognitionResponse (execution_time_ms)
     R->>S: release
     R-->>MW: 200 JSON
@@ -169,38 +175,44 @@ sequenceDiagram
 
 | Tier | Engine | Input | Specifics | README latency* |
 |---|---|---|---|---|
-| 1 | Fast-ALPR | each vehicle crop | plate detector `yolo-v9-s-608-license-plate-end2end` (conf 0.25) → each plate box padded by max(10 px, 15%) horizontally / max(5 px, 10%) vertically → OCR `cct-xs-v2-global-model` → candidates sorted by mean char confidence → first that passes `resolve_plate_from_text` | ~30–50 ms |
-| 2 | Fast-ALPR | full frame (BGR) | same as tier 1; `vehicle_box=null`; on hit the cascade returns immediately | ~30–50 ms |
+| 1 | Fast-ALPR | each vehicle crop | plate detector `yolo-v9-s-608-license-plate-end2end` (conf 0.25) → each plate box padded by max(10 px, 15%) horizontally / max(5 px, 10%) vertically → OCR `cct-xs-v2-global-model` → each text through `best_plate_read` (§3.4); +1 doubt if any character scores < `FAST_ALPR_CLEAN_CONF` (0.80) or the series contains an N or the state is `NL` (often a misread M); least doubtful first | ~30–50 ms |
+| 2 | Fast-ALPR | full frame (BGR) | same as tier 1; `vehicle_box=null` | ~30–50 ms |
 | 3 | RapidOCR | each vehicle crop | see below; plate box translated crop→frame internally | ~120–180 ms |
-| 4 | RapidOCR | full frame | same; `vehicle_box=null`; final tier, may return `[]` | ~220–280 ms |
+| 4 | RapidOCR | full frame | same; `vehicle_box=null` | ~220–280 ms |
+| 5 | RapidOCR | plate box in each vehicle crop | most certain box from the Fast-ALPR detector, padded 25%, enlarged to at least 320 px wide (`fast_alpr/plate_box.py`) | not measured |
+| 6 | RapidOCR | plate box in the full frame | same; `vehicle_box=null` | not measured |
 
-\* Figures from `README.md`, not re-measured for this spec. Measure with `uv run python test_direct.py` (writes `benchmark_report.md`). Tiers are cumulative: a frame that falls through to tier 4 costs roughly the sum of all tiers plus detection.
+\* Figures from `README.md`, not re-measured for this spec. Measure with `uv run python test_direct.py` (writes `benchmark_report.md`). **A tier ends the cascade only with a clean read (doubt 0) of the largest vehicle.** A plate that both engines read identically is clean, whatever its doubt was, unless a longer read of the same plate is known (both may see it cut off). Between two reads that differ only in M and N, the M wins: both engines misread M as N, never the reverse. Doubtful reads are kept while later tiers run; if none is clean, the least doubtful one is returned; ties go to the longer plate, then to RapidOCR. **Tiers never swap vehicles** (`pipeline/merge.py`): reads are kept per `vehicle_box`, the largest vehicle with a read leads, and a full-frame read can replace a vehicle's plate only when it is within 2 edits of it. So a doubtful plate on the truck is not replaced by a clean plate in the background. Tiers are cumulative: a frame that falls through to tier 4 costs roughly the sum of all tiers plus detection.
 
-Fast-ALPR ONNX providers: everything `onnxruntime.get_available_providers()` reports except `CoreMLExecutionProvider`. **No confidence floor** is applied to Fast-ALPR output — plate validity is the only gate.
+Fast-ALPR ONNX providers: everything `onnxruntime.get_available_providers()` reports except `CoreMLExecutionProvider`. Fast-ALPR output below the 0.80 character confidence is not discarded, only treated as doubtful.
 
 **RapidOCR flow** (`app/services/ocr/extractor.py`, `spatial/`), Det/Cls/Rec all on OpenVINO with `inference_num_threads=4`, under one global lock:
-1. Drop tokens with score < 0.20; strip to `[A-Z0-9]`; drop chunks < 2 chars, decal words, phone numbers.
-2. Cluster into lines: vertical box overlap ≥ 0.4 of the shorter box (or |Δcy| ≤ 8 px without boxes).
-3. Candidate strings from: each token; each multi-token line; each adjacent line pair (two-row plates); spatial pairs among the next 5 tokens with centroid distance ≤ 150 px and |Δcx| ≤ 90 px.
-4. Each string is expanded (§3.4); a permutation that full-matches the regex and passes `parse_plate_info` becomes a candidate with confidence = mean token score.
-5. Rank by `(round(conf, 2), len(plate), -rank, y_pos)` desc, then greedy NMS: drop if same plate, IoU > 0.15, or ≥60% containment.
-6. If nothing valid: one retry on a contrast-enhanced image — upscale ≤2× if short side < 300 px, CLAHE (clip 2.5, 8×8), black-hat subtraction, unsharp mask.
+1. RapidOCR drops text it scores below 0.5. Strip the rest to `[A-Z0-9]`; drop chunks < 2 chars, decal words, phone numbers. A text with spaces also yields its words as *pieces*.
+2. Cluster into lines: vertical box overlap ≥ 0.4 of the shorter box.
+3. Candidate strings from: each token; each multi-token line (whole texts only); each adjacent line pair (two-row plates), also with the lower line inserted after the first token (`MH14 / GN` beside a tall `9239`); spatial pairs among the next 5 tokens with centroid distance ≤ 150 px and |Δcx| ≤ 90 px (or the taller text's height on close-ups, if that is more), never two tokens from the same OCR box.
+4. Each string is expanded (§3.4); the least doubtful permutation that is a valid plate becomes a candidate with confidence = mean token score. Each piece used adds 2 doubt, and a text scoring < `RAPIDOCR_CLEAN_CONF` (0.80) adds 1; candidates above `MAX_DOUBT` are dropped.
+5. Rank by least doubt, then `(round(conf, 2), y_pos)` desc, then greedy NMS: drop if equal to a selected plate, doubtful and within 2 edits of one, IoU > 0.15, or ≥60% containment. With `ENABLE_MULTI_VEHICLE_OCR=false` the pipeline also drops clean near-copies (≤2 edits): one truck often carries its number twice.
+6. If nothing is read cleanly: one retry on a contrast-enhanced image — upscale ≤2× if short side < 300 px, CLAHE (clip 2.5, 8×8), black-hat subtraction, unsharp mask.
 
-Engine errors in tiers 3/4 are logged and become `[]` (fall-through). Errors in tiers 1/2 propagate as 500 (§2).
+Engine errors in any tier are logged and become `[]` (fall-through, §2).
+
+**Unmatched text:** if no tier gives a valid plate, `PlateBoxEngine.read_unmatched` returns the Fast-ALPR text on the most certain plate box (largest vehicle first, then the full frame) with `matches_format=false`. Other text in the frame, such as slogans or the camera overlay, is never returned.
 
 ### 3.4 Plate validation (`app/services/plate_rules/`)
 
-- **Regex** (`states.py`): `STATE (0[1-9]|[1-9]\d|[1-9]) SERIES{1-3 letters, no I/O} NNNN` or the older `STATE DD NNNN`; optional `space . -` separators (output never contains them).
+- **Regex** (`states.py`): `STATE (0[1-9]|[1-9]\d|[1-9]) SERIES{1-3 letters, no I/O} N{2-4}` or the older `STATE DD NNNN`. Matched on text that is already stripped to `[A-Z0-9]`.
 - **State codes:** 41 entries, including legacy aliases (`OR`→Odisha, `UA`→Uttarakhand), both Telangana codes (`TS`, `TG`), and `BP` (Police / Government Series).
-- **Expansion** (`expander.py`, `normalizers.py`): strip HSRP prefixes `IND`, `1ND`, `IN0`, `IIND`; try dropping 1–2 leading noise chars; collapse over-long series; apply 39 two-char state-prefix OCR fixes (e.g. `W8`→`WB`, `R3`→`RJ`, `0D`→`OD`); then length-specific (8/9/10/11 char) positional maps — letters→digits in district/number slots (`O/D/Q→0`, `I/L/H→1`, `Z→2`, `A→4`, `S→5`, `E/G→6`, `T→7`, `B→8`), digits→letters in the series slot, series `I→J`, `O→D` (MoRTH-prohibited letters), `G3→GJ`, `D3→DJ`.
+- **Trade certificates** (`TRADE_PLATE_REGEX`): `STATE DD [A-Z]? TC [A-Z]? N{2-4} [A-Z]{0-2}`, e.g. `MH14TCD204`, `TN19TC91`, `MH14TC206AN`. Matched before the standard layouts and returned as read: only the state code is ever corrected.
+- **Extra letter** (`EXTRA_LETTER_PLATE_REGEX`): `STATE [A-Z] NNN [A-Z] NNNN`, e.g. `GJW-1-15-A-1138`. Matched exactly as read, with 1 doubt.
+- **Expansion** (`expander.py`, `normalizers.py`): strip HSRP prefixes `IND`, `1ND`, `IN0`, `IIND`, `IN`, `ND` and a `TEMP` marking; try dropping one leading noise char, or a fifth trailing digit `1` (the plate border) from an 11+ char text; apply the two-char state-prefix OCR fixes (e.g. `W8`→`WB`, `R3`→`RJ`, `0D`→`OD`); then fit every layout of the same length (1–2 district digits, 1–3 series letters, 2–4 number digits) with positional maps — letters→digits in district/number slots (`O/D/Q→0`, `I/L/H→1`, `Z→2`, `A→4`, `S→5`, `E/G→6`, `T→7`, `B→8`), digits→letters in the series slot (`3→J`), series `I→J`, `O→D` (MoRTH-prohibited letters).
+- **Doubt** (`resolver.py`): 2 per character changed from the OCR text, +1 for a number shorter than 4 digits or no series (+3 after a 3-letter series), +1 for a one-digit district in a state that zero-pads. 0 is a clean read; above `MAX_DOUBT` (2) the read is dropped. Internal only, never in the response.
 - **Rejects:** word blacklist (`TATA`, `GOODS`, `FASTAG`, `NATIONAL`, `PERMIT`…), substrings (`CARRIER`, `LEYLAND`, `TRANSPORT`, `NATIONALPERMIT`, `FASTAG`, `DIESEL`), and 10-digit Indian mobile numbers (optional `MOB/PH/TEL/CALL/CONTACT` prefix).
-- **Spec composition:** `STANDARD_PLATE_SPEC = StatePrefixSpec ∧ IndianPlateFormatSpec`; Fast-ALPR text is additionally gated by `NonDecalSpec`.
 
-Not supported: BH-series (`22BH1234AA`), temporary/trade, diplomatic, and non-Indian formats — they are silently filtered and yield `200 []`.
+Not supported: BH-series (`22BH1234AA`), diplomatic, and non-Indian formats: they come back as raw text with `matches_format=false`.
 
 ### 3.5 State per request
 
-`received → validated (or 400) → queued on semaphore → decoding (or 400) → detected(n vehicles) → T1 → [T2] → [T3] → [T4] → responded`, where each bracketed tier runs only if every earlier tier yielded nothing. There is no request-to-request state: no DB, no result cache, no cross-frame tracking. The same image always takes the same path.
+`received → validated (or 400) → queued on semaphore → decoding (or 400) → detected(n vehicles) → T1 → [T2] → [T3] → [T4] → [T5] → [T6] → [unmatched text] → responded`, where each bracketed tier runs only if no earlier tier yielded a clean read (§3.3). There is no request-to-request state: no DB, no result cache, no cross-frame tracking. The same image always takes the same path.
 
 ---
 
@@ -208,7 +220,7 @@ Not supported: BH-series (`22BH1234AA`), temporary/trade, diplomatic, and non-In
 
 - `MAX_CONCURRENT_INFERENCES = 4`: one process-wide `asyncio.Semaphore`. Excess requests wait (no 429, no Argus-side timeout). Consumers should set their own client timeout and avoid deep queues; one in-flight request per camera trigger is the intended pattern.
 - Work runs in AnyIO worker threads (`asyncer.asyncify`). YOLO and RapidOCR are each serialised by a lock, so parallel requests mainly overlap on decode and Fast-ALPR.
-- Single uvicorn worker (`fastapi run`, no `--workers`). Models are lazy singletons, warmed at startup with blank frames (640×640 YOLO, 128×64 OCR engines).
+- Single uvicorn worker (`fastapi run`, no `--workers`). Models are lazy singletons, warmed at startup (`app/services/warmup.py`): YOLO and Fast-ALPR on a blank frame, RapidOCR on one with text, because it loads its recognition models only once it has found some.
 
 ---
 
@@ -219,7 +231,7 @@ Not supported: BH-series (`22BH1234AA`), temporary/trade, diplomatic, and non-In
 | `ENABLE_MULTI_VEHICLE_OCR` | env or `.env` in CWD (`pydantic-settings`, `extra="ignore"`) | `false` | `true` → crop tiers scan every vehicle and return all distinct plates instead of stopping at the first vehicle with a hit |
 | `YOLO_CONFIG_DIR` | set by `app/core/constants.py` at import | `<CWD>/.cache/ultralytics` | isolates Ultralytics settings |
 
-Everything else (thresholds, limits, host, port) is a code constant in `app/core/constants.py` and requires a redeploy. On the Pi, set the flag with an `Environment=` line under `[Container]` in `/etc/containers/systemd/argus.container.d/local.conf`, then `daemon-reload` and restart.
+Everything else (thresholds, limits) is a code constant in `app/core/constants.py` and requires a redeploy. On the Pi, set the flag with an `Environment=` line under `[Container]` in `/etc/containers/systemd/argus.container.d/local.conf`, then `daemon-reload` and restart.
 
 ---
 
@@ -245,7 +257,7 @@ Operations (standard systemd, not wrapped by Argus): `systemctl status argus`, `
 
 1. Call `http://127.0.0.1:8000/recognize` from the same host; Argus is unreachable off-box by design.
 2. Send one JPEG < 8 MiB as multipart field `file` with `Content-Type: image/jpeg` (or `application/octet-stream`).
-3. Treat `200` + `results: []` as "no plate read" — a business outcome, not a failure. Use `results[0].plate` as the primary read.
+3. Treat `200` + `results: []` as "no plate read", and a result with `matches_format: false` as "plate seen but not recognised" (show the text to a person; never open the gate on it). Both are business outcomes, not failures. Use `results[0].plate` as the primary read.
 4. Retry only on 5xx (and connection errors while systemd restarts the unit, ~5 s). Never retry 400/422.
 5. Branch on `error_type`, not on `message` text.
 6. Don't rely on `/health` for model readiness.

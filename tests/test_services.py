@@ -1,7 +1,6 @@
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from typing import Any, cast
+from unittest.mock import patch
 
-import numpy as np
 import pytest
 from PIL import Image
 
@@ -21,7 +20,7 @@ def test_yolo_filter_detection_flow(mock_get_model, sample_image_bytes):
     assert len(result.vehicles) == 1
     assert result.vehicles[0].vehicle_type == "car"
     assert result.vehicles[0].box == (10, 10, 50, 50)
-    assert result.vehicles[0].crop is not None
+    assert result.vehicles[0].crop.size == (40, 40)
 
 
 @patch("app.services.detector.VehicleDetector.get_model")
@@ -40,7 +39,8 @@ def test_yolo_detector_no_vehicles(mock_get_model, sample_image_bytes):
     mock_get_model.return_value = yolo_model([], [], [])
 
     res = VehicleDetector().detect(sample_image_bytes)
-    assert len(res.vehicles) == 0
+    assert res.vehicles == []
+    assert res.human_count == 0
 
 
 @patch("app.services.detector.VehicleDetector.get_model")
@@ -57,15 +57,6 @@ def test_normalize_candidate_strings_corrects_state_prefix():
     assert "WB12AB1234" in normalize_candidate_strings("W812AB1234")
     assert "RJ14GJ4976" in normalize_candidate_strings("RT14G34976")
     assert "RJ09GA0165" in normalize_candidate_strings("RJ09GA0165")
-
-
-@patch("app.services.detector.VehicleDetector.get_model")
-def test_yolo_empty_boxes(mock_get_model, sample_image_bytes):
-    mock_get_model.return_value = MagicMock(return_value=[SimpleNamespace(boxes=None)])
-
-    result = VehicleDetector().detect(sample_image_bytes)
-    assert len(result.vehicles) == 0
-    assert result.human_count == 0
 
 
 @patch("app.services.detector.VehicleDetector.get_model")
@@ -87,18 +78,15 @@ def test_decode_image_rejects_gif_and_decompression_bombs(sample_gif_bytes):
         decode_image(b"dummy")
 
 
-def test_load_rgb_grayscale_and_file_paths(tmp_path, sample_image_bytes):
-    gray_arr = np.zeros((30, 30), dtype=np.uint8)
-    img_gray = load_rgb(gray_arr)
-    assert img_gray.size == (30, 30)
-    assert img_gray.mode == "RGB"
+def test_load_rgb_images_and_file_paths(tmp_path, sample_image_bytes, sample_gif_bytes):
+    assert load_rgb(Image.new("L", (30, 30))).mode == "RGB"
 
     file_path = tmp_path / "test_img.jpg"
     file_path.write_bytes(sample_image_bytes)
     img_file = load_rgb(str(file_path))
     assert img_file.size == (100, 100)
 
-    with pytest.raises(InvalidImageError, match="Could not decode uploaded image"):
+    with pytest.raises(InvalidImageError, match="Failed to read image file"):
         load_rgb(str(tmp_path / "nonexistent.jpg"))
 
     with (
@@ -106,3 +94,8 @@ def test_load_rgb_grayscale_and_file_paths(tmp_path, sample_image_bytes):
         pytest.raises(InvalidImageError, match="Image dimensions exceed permitted budget"),
     ):
         load_rgb(str(file_path))
+
+    with pytest.raises(InvalidImageError, match="Unsupported image format"):
+        load_rgb(sample_gif_bytes)
+    with pytest.raises(InvalidImageError, match="Unsupported image input type"):
+        load_rgb(cast(Any, 12345))

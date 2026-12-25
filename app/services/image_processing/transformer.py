@@ -2,14 +2,20 @@
 
 import io
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.exceptions import InvalidImageError
 from app.services.image_processing.constants import (
     ALLOWED_IMAGE_FORMATS,
     ALLOWED_IMAGE_MIME_TYPES,
 )
-from app.services.image_processing.loader import oriented_rgb
+
+
+def _oriented_rgb(img: Image.Image) -> Image.Image:
+    """Fully decode an opened image, apply its EXIF orientation, and return it as RGB."""
+    img.load()
+    transposed = ImageOps.exif_transpose(img)
+    return transposed if transposed.mode == "RGB" else transposed.convert("RGB")
 
 
 def decode_image(image_bytes: bytes, content_type: str | None = None) -> Image.Image:
@@ -30,7 +36,7 @@ def decode_image(image_bytes: bytes, content_type: str | None = None) -> Image.I
             if not fmt or fmt.upper() not in ALLOWED_IMAGE_FORMATS:
                 allowed = ", ".join(sorted(ALLOWED_IMAGE_FORMATS))
                 raise InvalidImageError(f"Unsupported image format '{fmt}'. Allowed formats: {allowed}.")
-            return oriented_rgb(img)
+            return _oriented_rgb(img)
     except Image.DecompressionBombError as exc:
         raise InvalidImageError(f"Image dimensions exceed permitted budget: {exc}") from exc
     except InvalidImageError:

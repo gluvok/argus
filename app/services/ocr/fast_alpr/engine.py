@@ -9,6 +9,9 @@ from fast_alpr.base import BaseDetector
 
 from app.core.logging import logger
 
+# Plates the detector found, by id() of the image. One dict per request, so that later tiers don't detect them again.
+type Detections = dict[int, list[Any]]
+
 _alpr_instance: Any = None
 _lock = threading.Lock()
 

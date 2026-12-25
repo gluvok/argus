@@ -2,14 +2,13 @@
 
 from unittest.mock import MagicMock, patch
 
-from PIL import Image
-
-from app.schemas import DetectedVehicle, PlateResult
+from app.schemas import PlateResult
 from app.services.ocr.strategies import (
     FastALPROCREngine,
     RapidOCREngine,
     scan_crops_with_engine,
 )
+from tests.helpers import detection
 
 
 def test_ocr_strategy_names():
@@ -21,8 +20,7 @@ def test_ocr_strategy_names():
 def test_strategy_scan_crops_with_mock_engine():
     """Verify generic crop scanner loops over vehicles and respects early exit."""
     mock_engine = MagicMock()
-    v1 = DetectedVehicle(vehicle_type="car", box=(0, 0, 100, 100), crop=Image.new("RGB", (50, 50)))
-    v2 = DetectedVehicle(vehicle_type="truck", box=(0, 0, 80, 80), crop=Image.new("RGB", (50, 50)))
+    vehicles = detection((0, 0, 100, 100), (0, 0, 80, 80)).vehicles
 
     mock_engine.scan_vehicle.side_effect = [
         [PlateResult(plate="DL01AB1234", vehicle_box=(0, 0, 100, 100))],
@@ -30,7 +28,7 @@ def test_strategy_scan_crops_with_mock_engine():
     ]
 
     with patch("app.core.config.settings.ENABLE_MULTI_VEHICLE_OCR", False):
-        results = scan_crops_with_engine(mock_engine, [v1, v2])
+        results = scan_crops_with_engine(mock_engine, vehicles)
         assert len(results) == 1
         assert results[0].plate == "DL01AB1234"
         assert mock_engine.scan_vehicle.call_count == 1
@@ -41,6 +39,6 @@ def test_strategy_scan_crops_with_mock_engine():
         [PlateResult(plate="HR26CD5678", vehicle_box=(0, 0, 80, 80))],
     ]
     with patch("app.core.config.settings.ENABLE_MULTI_VEHICLE_OCR", True):
-        results = scan_crops_with_engine(mock_engine, [v1, v2])
+        results = scan_crops_with_engine(mock_engine, vehicles)
         assert len(results) == 2
         assert mock_engine.scan_vehicle.call_count == 2

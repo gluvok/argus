@@ -11,6 +11,7 @@ NON_PLATE_WORDS: frozenset[str] = frozenset(
         "TARE", "GROSS", "OK", "WAIT", "SIDE", "JAI", "MATA", "SHREE",
         "CNG", "PETROL", "BHARATBENZ", "MAHINDRA", "VOLVO", "SCANIA",
         "POWER", "CABLE", "CABLES", "WIRE", "LOGISTICS", "ROADWAYS",
+        "TEMP", "786",
     }
 )
 
@@ -18,7 +19,7 @@ COMMERCIAL_DECAL_SUBSTRINGS: tuple[str, ...] = (
     "CARRIER", "LEYLAND", "TRANSPORT", "NATIONALPERMIT", "FASTAG", "DIESEL",
 )
 
-HSRP_PREFIXES: tuple[str, ...] = ("IND", "1ND", "IN0", "IIND")
+HSRP_PREFIXES: tuple[str, ...] = ("IND", "1ND", "IN0", "IIND", "IN", "ND")
 
 
 def strip_hsrp_prefix(text: str) -> str | None:

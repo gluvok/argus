@@ -5,28 +5,21 @@ import math
 from app.schemas import OCRToken
 
 
-def build_spatial_pairs(clean_tokens: list[OCRToken]) -> list[tuple[float, str, float, list[OCRToken]]]:
-    """Construct 2-line spatial candidate pairings sorted by Euclidean centroid distance."""
-    candidate_pairs: list[tuple[float, str, float, list[OCRToken]]] = []
-    n = len(clean_tokens)
-    for i in range(n):
-        tok_a = clean_tokens[i]
-        for j in range(i + 1, min(i + 6, n)):
-            tok_b = clean_tokens[j]
-            if tok_a.cx is not None and tok_a.cy is not None and tok_b.cx is not None and tok_b.cy is not None:
-                dist = math.hypot(tok_a.cx - tok_b.cx, tok_a.cy - tok_b.cy)
-                if dist > 150.0 or abs(tok_a.cx - tok_b.cx) > 90.0:
-                    continue
-                y_mean = float((tok_a.cy + tok_b.cy) / 2.0)
-                top_tok, bot_tok = (tok_a, tok_b) if tok_a.cy <= tok_b.cy else (tok_b, tok_a)
-            else:
-                dist = float(abs(i - j) * 100.0)
-                y_mean = tok_a.cy or tok_b.cy or 0.0
-                top_tok, bot_tok = tok_a, tok_b
-
-            candidate_pairs.append((dist, top_tok.text + bot_tok.text, y_mean, [top_tok, bot_tok]))
-            if abs((tok_a.cy or 0.0) - (tok_b.cy or 0.0)) < 10.0:
-                candidate_pairs.append((dist + 0.1, bot_tok.text + top_tok.text, y_mean, [bot_tok, top_tok]))
-
-    candidate_pairs.sort(key=lambda p: p[0])
-    return candidate_pairs
+def build_spatial_pairs(clean_tokens: list[OCRToken]) -> list[tuple[float, list[OCRToken]]]:
+    """Pair tokens that lie close together, nearest first: the pair's mean y and its tokens in reading order."""
+    pairs: list[tuple[float, float, list[OCRToken]]] = []
+    for i, a in enumerate(clean_tokens):
+        for b in clean_tokens[i + 1 : i + 6]:
+            if a.box == b.box:
+                continue  # two views of one OCR text: joining them would repeat characters
+            dist = math.hypot(a.cx - b.cx, a.cy - b.cy)
+            height = max(t.box[3] - t.box[1] for t in (a, b))
+            if dist > max(150.0, height) or abs(a.cx - b.cx) > max(90.0, height):
+                continue
+            y_mean = (a.cy + b.cy) / 2.0
+            top, bottom = (a, b) if a.cy <= b.cy else (b, a)
+            pairs.append((dist, y_mean, [top, bottom]))
+            if abs(a.cy - b.cy) < 10.0:
+                pairs.append((dist + 0.1, y_mean, [bottom, top]))
+    pairs.sort(key=lambda p: p[0])
+    return [(y_mean, tokens) for _, y_mean, tokens in pairs]

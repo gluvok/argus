@@ -12,7 +12,7 @@ ANPR (Indian number plate) microservice for weighbridge gatekeeping. One FastAPI
 | Plate engine (primary) | `fast-alpr[onnx]` on `onnxruntime`: `yolo-v9-s-608-license-plate-end2end` + `cct-xs-v2-global-model` | `app/services/ocr/fast_alpr/` |
 | Plate engine (fallback) | `rapidocr` with Det/Cls/Rec on OpenVINO, 4 threads | `app/services/ocr/rapidocr/` |
 | Config | `pydantic-settings`, reads `.env` from CWD; one flag: `ENABLE_MULTI_VEHICLE_OCR` (default `false`) | `app/core/config.py`, `.env.example` |
-| Tunables | Plain module constants (thresholds, limits, host/port) — not env-driven | `app/core/constants.py` |
+| Tunables | Plain module constants (thresholds, limits) — not env-driven | `app/core/constants.py` |
 | Logging | `loguru` re-exported as `app.core.logging.logger` | |
 | Dev tooling | `ruff` (adds `T20` no-print, `FAST`), `ty`, `pytest` + `pytest-cov` | `[dependency-groups].dev` |
 
@@ -36,13 +36,14 @@ app/server.py              create_app(): lifespan → middleware → exception h
 app/api/routes/            info.py (GET /, GET /health), recognition.py (POST /recognize)
 app/api/errors.py          exception → APIErrorResponse mapping
 app/api/dependencies.py    process-wide asyncio.Semaphore(MAX_CONCURRENT_INFERENCES=4)
-app/core/                  constants, config, exceptions, contracts (require/ensure), bounds, lifespan, middleware
+app/core/                  constants, config, exceptions, contracts (require/ensure), lifespan, middleware
 app/schemas.py             internal dataclasses (OCRToken, PlateCandidate, DetectedVehicle) + API models
-app/services/image_processing/  upload validation + single-pass decode (transformer.py), polymorphic RGB loading (loader.py)
+app/services/image_processing/  upload validation + single-pass decode (transformer.py), path/bytes/PIL → RGB (loader.py)
 app/services/detector/     Stage 1: YOLO26 vehicle detection, clamp/dedup/sort
-app/services/ocr/          Stage 2: strategies/ (FastALPROCREngine, RapidOCREngine), spatial/ (RapidOCR token pairing)
-app/services/pipeline/     orchestrator.py = the 4-tier cascade + response building; helpers.py resolves path/bytes input
-app/services/plate_rules/  Indian plate normalisation + validation (expander, normalizers, parser, resolver, filters)
+app/services/ocr/          Stage 2: strategies/ (FastALPROCREngine, RapidOCREngine, PlateBoxEngine), spatial/ (RapidOCR token pairing)
+app/services/pipeline/     orchestrator.py = the 6-tier cascade + response building; merge.py combines tiers per vehicle
+app/services/plate_rules/  Indian plate normalisation + validation (expander, normalizers, resolver, states, filters)
+app/services/warmup.py     warm_up_models(): runs every model once at startup
 Dockerfile, .dockerignore  production image (Fast-ALPR models download at container start)
 deploy/argus.container     Podman Quadlet unit for the Pi
 ```
@@ -51,11 +52,15 @@ deploy/argus.container     Podman Quadlet unit for the Pi
 
 `POST /recognize` → `file.read()` → semaphore → `asyncify(decode_image)` (MIME + format check, EXIF-oriented RGB, one decode) → `asyncify(recognize_plate_image)` in a worker thread → `_execute_cascade` → `_build_response`.
 
-Cascade (`app/services/pipeline/orchestrator.py`), each tier runs only if all earlier tiers returned nothing:
+Cascade (`app/services/pipeline/orchestrator.py`), each tier runs only if no earlier tier gave a *clean* read (`doubt == 0`) of the largest vehicle; without one, the least doubtful read of the leading (largest readable) vehicle wins. `merge.py` keeps reads per `vehicle_box`, so a background vehicle's clean plate can't replace the main vehicle's doubtful one. A plate both engines read is certain (doubt 0), and between reads that differ only in M/N the M wins:
 1. Fast-ALPR on vehicle crops (largest box first) — `vehicle_box` set.
-2. Fast-ALPR on the full frame — `vehicle_box = null`; **returns immediately** on a hit.
+2. Fast-ALPR on the full frame — `vehicle_box = null`.
 3. RapidOCR + spatial pairing on vehicle crops (with CLAHE contrast retry) — `vehicle_box` set.
 4. RapidOCR on the full frame — `vehicle_box = null`.
+5. RapidOCR on the enlarged plate box (found by the Fast-ALPR detector) in each vehicle crop — `vehicle_box` set.
+6. The same on the full frame — `vehicle_box = null`.
+
+If no tier gives a valid plate, the text on the detected plate box is returned as read with `matches_format = false` (`PlateBoxEngine.read_unmatched`).
 
 Crop scans stop at the first vehicle that yields a plate unless `ENABLE_MULTI_VEHICLE_OCR=true`.
 
@@ -63,20 +68,22 @@ Crop scans stop at the first vehicle that yields a plate unless `ENABLE_MULTI_VE
 
 - **Model singletons are lazy, double-checked-locked class/module globals** (`VehicleDetector._model`, `_alpr_instance`, `_rapidocr_instance`). YOLO and RapidOCR inference also run under a `threading.Lock`; Fast-ALPR inference is unlocked. Concurrency is bounded only by the semaphore — don't remove it.
 - **Patch points for tests:** patch methods on the classes (`app.services.pipeline.VehicleDetector.detect`, `FastALPROCREngine.scan_crops` / `scan_full_frame`), `PlateRecognizer` where the RapidOCR strategy looks it up (`app.services.ocr.strategies.rapidocr.PlateRecognizer`), and `get_rapidocr_engine` at `app.services.ocr.recognizer`. `VehicleDetector.get_model` goes through `app.services.detector.YOLO`.
-- **Errors:** raise `InvalidImageError` (400) / `ANPRServiceError` (500) from services; use `require`/`ensure` for invariants (→ 500 `ContractViolation`). All four tiers log engine errors and fall through to the next tier (Fast-ALPR: `run_fast_alpr` wraps engine errors in `ANPRServiceError`, which the orchestrator's `_fast_alpr_or_empty` catches; RapidOCR: in its strategy), so the response still carries `human_count`; a broken Fast-ALPR shows up as `ERROR` log lines and slower RapidOCR-only reads, not a 500.
+- **Errors:** raise `InvalidImageError` (400) / `ANPRServiceError` (500) from services; use `require`/`ensure` for invariants (→ 500 `ContractViolation`). All tiers log engine errors and fall through to the next tier (Fast-ALPR: `run_fast_alpr` and `plate_box.py` wrap engine errors in `ANPRServiceError`, which the orchestrator's `_or_empty` catches; RapidOCR: in its strategy), so the response still carries `human_count`; a broken Fast-ALPR shows up as `ERROR` log lines and slower RapidOCR-only reads, not a 500.
 - **Warm-up failures are non-fatal** (`app/core/lifespan.py`): the server starts and `/health` still says `healthy` even if a model failed to load. `/health` is static.
-- **No-plate is success:** `200` with `"results": []`.
+- **Doubt** (`plate_rules/resolver.py`): how far a plate is from the OCR text (2 per changed character, +1 for unusual layouts such as a 2–3 digit number, +1 for text either engine scored below 0.80, or for Fast-ALPR an N in the series or the state `NL`; being unsure never pushes a read past `MAX_DOUBT`). Reads above `MAX_DOUBT` are dropped. `PlateResult.doubt` is `exclude=True`: internal, not in the API.
+- **Trade certificate (TC) plates** match `TRADE_PLATE_REGEX` and are returned as read; never run the positional letter/digit maps on them.
+- **No-plate is success:** `200` with `"results": []`, only when no plate box was detected either. `matches_format = false` marks raw text that is not a valid plate: consumers must check it.
 - **`human_count`** is counted from the Stage 1 YOLO pass (COCO class 0, `HUMAN_CONF_THRESH`), whole frame, every request, regardless of tier; `count_humans` in `app/services/detector/parser.py`.
 - `constants.VERSION` reports `"dev"` at runtime: there's no `[build-system]`, so `uv sync` never installs `argus` as a distribution for `importlib.metadata` to find.
 - `app/core/constants.py` sets `YOLO_CONFIG_DIR=.cache/ultralytics` at import time (keeps Ultralytics settings out of the home directory). Importing it has side effects, and it must be imported before `ultralytics` (see the `isort: skip` imports in `app/services/detector/`; guarded by `test_ultralytics_config_dir_is_isolated`).
-- Plate output is always uppercase alphanumerics, no separators (e.g. `RJ09GA0165`). Extra fields RapidOCR computes (`state`, `confidence`, `box`, `raw_text`) are dropped by `PlateResult`.
+- Plate output is always uppercase alphanumerics, no separators (e.g. `RJ09GA0165`).
 - Small files, one responsibility each; files mostly <100 lines. Prefer extending the existing module over adding layers.
 - Commits: conventional (`fix:`, `test:`, `refactor:`, `feat:`); branches like `fix/<topic>`, `test/<topic>-<issue#>`; PRs into `main`.
 
 ## Testing
 
 - `tests/test_*.py`, fixtures in `tests/conftest.py` (`client` = `TestClient(app)`, synthetic JPEG/PNG bytes; forces `ENABLE_MULTI_VEHICLE_OCR=False` per test).
-- Real-image fixtures: `tests/images/1.jpg` … `57.jpg`.
+- Real-image fixtures: tracked `tests/images/1.jpg` … `46.jpg`; higher numbers are local-only, with labels in the `*_labels.csv` beside them. `test_direct.py` renumbers the folder to 1..N: after deleting a photo that breaks those labels, so run it on a copy.
 - `tests/test_deploy.py` guards that the Quadlet unit publishes on loopback only and tracks the GHCR image.
 - Coverage source is `app` (`uv run pytest --cov`).
 
@@ -88,10 +95,10 @@ CI (`.github/workflows/ci.yml`, job `image`) builds the arm64 image after the te
 
 | I want to… | Go to |
 |---|---|
-| Change a threshold / limit / port | `app/core/constants.py` (+ `app/services/detector/constants.py`) |
+| Change a threshold / limit | `app/core/constants.py` (+ `app/services/detector/constants.py`) |
 | Add an endpoint | `app/api/routes/` + register in `app/api/router.py` |
 | Change response shape | `app/schemas.py` (`PlateResult`, `RecognitionResponse`) — breaking for Hermes/Janus, update the spec |
-| Change tier order / fallback rules | `app/services/pipeline/orchestrator.py` |
+| Change tier order / fallback rules | `app/services/pipeline/orchestrator.py`, `merge.py` |
 | Fix a misread state code / char confusion | `app/services/plate_rules/corrections.py`, `char_maps.py` |
 | Filter a new decal word | `app/services/plate_rules/decals.py` |
 | Change the image / deployment | `Dockerfile`, `.github/workflows/ci.yml`, `deploy/argus.container` + `tests/test_deploy.py` |

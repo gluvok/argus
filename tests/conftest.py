@@ -52,6 +52,17 @@ def client():
         yield test_client
 
 
+@pytest.fixture
+def logs():
+    """Every log line written during the test, as 'LEVEL message'."""
+    from app.core.logging import logger
+
+    lines: list[str] = []
+    sink_id = logger.add(lambda msg: lines.append(str(msg)), format="{level} {message}")
+    yield lines
+    logger.remove(sink_id)
+
+
 @pytest.fixture(autouse=True)
 def _reset_test_settings():
     """Ensure runtime settings remain strictly at their test baseline across test runs."""

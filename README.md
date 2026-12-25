@@ -9,7 +9,7 @@ Reads Indian vehicle number plates from an uploaded image for weighbridge gateke
 
 ## How it works
 
-Each image goes through Stage 1 **vehicle detection** with YOLO26n (OpenVINO, `yolo26n_openvino_model/`). Vehicles are sorted largest-first, then Stage 2 **plate reading** runs a 4-tier cascade. Each tier runs only if all earlier tiers found nothing:
+Each image goes through Stage 1 **vehicle detection** with YOLO26n (OpenVINO, `yolo26n_openvino_model/`). Vehicles are sorted largest-first, then Stage 2 **plate reading** runs a 6-tier cascade. Each tier runs only if no earlier tier read a plate cleanly (or both engines read the same plate, which counts as certain); if none does, the least doubtful read of the largest readable vehicle is returned. A later tier can correct that vehicle's plate but never swap in another vehicle's:
 
 | Tier | Engine | Input | `vehicle_box` | Approx. latency* |
 |---|---|---|---|---|
@@ -17,8 +17,10 @@ Each image goes through Stage 1 **vehicle detection** with YOLO26n (OpenVINO, `y
 | 2 | Fast-ALPR | full frame (covers non-COCO vehicles such as tractors) | `null` | ~30–50 ms |
 | 3 | RapidOCR (OpenVINO) + 2D spatial token pairing + contrast retry | vehicle crops | set | ~120–180 ms |
 | 4 | RapidOCR | full frame | `null` | ~220–280 ms |
+| 5 | RapidOCR on the enlarged plate box | vehicle crops | set | not measured on the Pi |
+| 6 | RapidOCR on the enlarged plate box | full frame | `null` | not measured on the Pi |
 
-Every candidate is normalised and validated against Indian registration rules (state codes, OCR-confusion fixes, HSRP `IND` prefix, decal and phone-number filters) in `app/services/plate_rules/`.
+Every candidate is normalised and validated against Indian registration rules (state codes, OCR-confusion fixes, HSRP `IND` prefix, decal and phone-number filters) in `app/services/plate_rules/`. Numbers may have 2–4 digits. A read is *clean* when no character had to be changed, the plate has a full 4-digit number, and Fast-ALPR was sure of every character; plates that need more than one change are dropped rather than guessed. Trade certificate plates (`MH14TCD204`) have their own pattern and are returned as read.
 
 \* Historical figures. Measure on your hardware with `uv run python test_direct.py`.
 
@@ -42,7 +44,7 @@ Optional `.env` in the working directory (see `.env.example`):
 |---|---|---|
 | `ENABLE_MULTI_VEHICLE_OCR` | `false` | `true` returns plates from every vehicle in the frame instead of stopping at the first vehicle with a match |
 
-Thresholds, host and port are code constants in `app/core/constants.py`.
+Thresholds are code constants in `app/core/constants.py`. Set host and port on the `fastapi` command line.
 
 ### Checks (run before every push)
 
@@ -73,7 +75,7 @@ curl -X POST "http://127.0.0.1:8000/recognize" \
 ```json
 {
   "results": [
-    { "plate": "RJ09GA0165", "vehicle_box": [10, 10, 50, 50], "execution_time_ms": 31.42 }
+    { "plate": "RJ09GA0165", "vehicle_box": [10, 10, 50, 50], "execution_time_ms": 31.42, "matches_format": true }
   ],
   "human_count": 1,
   "execution_time_ms": 31.42
@@ -82,6 +84,7 @@ curl -X POST "http://127.0.0.1:8000/recognize" \
 
 - `plate`: uppercase, no separators.
 - `vehicle_box`: `[x1, y1, x2, y2]` in image pixels, or `null` when the plate came from a full-frame tier.
+- `matches_format`: `false` when the text on the plate matches no known Indian format. `plate` is then the raw text, not a registration number: check this before acting on it.
 - `human_count`: people detected anywhere in the frame (a visible driver counts), `0` when none.
 - **No plate found still returns `200` with `"results": []`.**
 - Every response carries an `X-Process-Time-Ms` header.
@@ -155,7 +158,8 @@ Full details are in [docs/argus-spec.md §6](docs/argus-spec.md#6-edge-deploymen
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR tier failed` | Fast-ALPR models failed to download at startup. The container downloads them on every start; running from source, only on the first | Restore the internet connection and restart |
-| `200` with `results: []` on a clear plate | Plate format not supported (e.g. BH-series), or the text was filtered as a decal | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
+| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR failed` | Fast-ALPR models failed to download at startup. The container downloads them on every start; running from source, only on the first | Restore the internet connection and restart |
+| `matches_format: false` on a clear plate | Plate format not supported (e.g. BH-series) or misread; `plate` holds the raw text | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
+| `200` with `results: []` on a clear plate | The plate detector found no plate, or the text was filtered as a decal | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
 | Requests queue up under load | Only 4 inferences run at once (`MAX_CONCURRENT_INFERENCES`) | Send one request per camera trigger; set a client timeout |
 | Can't reach the service from another machine | Bound to loopback by design | Call it from the same host |

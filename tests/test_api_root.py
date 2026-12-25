@@ -4,7 +4,6 @@ import pytest
 
 from app.core.constants import PROJECT_NAME, VERSION
 from app.core.lifespan import lifespan
-from app.core.logging import logger
 from app.server import app
 
 
@@ -35,31 +34,21 @@ def test_process_time_header(client):
     assert process_time >= 0.0
 
 
-def test_request_logging(client):
-    captured: list[str] = []
-    sink_id = logger.add(captured.append, format="{message}")
-    try:
-        response = client.get("/health")
-        assert response.status_code == 200
-        assert any("Incoming request: GET /health" in msg for msg in captured)
-        assert any("Completed request: GET /health -> 200" in msg for msg in captured)
-    finally:
-        logger.remove(sink_id)
+def test_request_logging(client, logs):
+    assert client.get("/health").status_code == 200
+    assert any("Incoming request: GET /health" in line for line in logs)
+    assert any("Completed request: GET /health -> 200" in line for line in logs)
 
 
 @pytest.mark.anyio
-async def test_lifespan_warmup_warning():
-    captured: list[str] = []
-    sink_id = logger.add(lambda msg: captured.append(str(msg)), level="INFO")
-    try:
-        with patch("app.core.lifespan.VehicleDetector.get_model", side_effect=RuntimeError("GPU warmup failure")):
-            async with lifespan(app):
-                pass
-    finally:
-        logger.remove(sink_id)
+async def test_lifespan_warmup_warning(logs):
+    with patch("app.services.detector.VehicleDetector.get_model", side_effect=RuntimeError("GPU warmup failure")):
+        async with lifespan(app):
+            pass
 
-    assert any("WARNING" in msg and "warm" in msg.lower() for msg in captured)
-    assert not any("successfully" in msg for msg in captured)
+    assert any("ERROR" in line and "GPU warmup failure" in line for line in logs)
+    assert any("WARNING" in line and "warm" in line for line in logs)
+    assert not any("successfully" in line for line in logs)
 
 
 def test_exception_handlers():

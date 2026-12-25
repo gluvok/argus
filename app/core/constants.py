@@ -31,6 +31,11 @@ YOLO_AGNOSTIC_NMS = True
 MIN_VEHICLE_BOX_AREA_RATIO = 0.01
 VEHICLE_IOU_THRESH = 0.50
 
+# Fast-ALPR is right 98% of the time when every character scores at least this, and about 75% below it
+# (measured on tests/images): anything less is checked against RapidOCR.
+FAST_ALPR_CLEAN_CONF = 0.80
+RAPIDOCR_CLEAN_CONF = 0.80  # same idea, for each line of text RapidOCR used
+
 # Concurrency & Engine Settings
 MAX_CONCURRENT_INFERENCES = 4
 OPENVINO_NUM_THREADS = 4

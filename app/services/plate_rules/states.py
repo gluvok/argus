@@ -16,13 +16,27 @@ STATE_CODES: dict[str, str] = {
     "WB": "West Bengal", "BP": "Police / Government Series",
 }
 
-STATE_PREFIX_PATTERN = "|".join(sorted(STATE_CODES.keys(), key=len, reverse=True))
+# States that write districts 1-9 without a leading zero; anywhere else a lone digit is usually half of a two-digit code.
+ONE_DIGIT_DISTRICT_STATES: frozenset[str] = frozenset({"DL", "GJ", "KL", "TN", "BP"})
+
+STATE_PREFIX_PATTERN = "|".join(STATE_CODES)
 
 INDIAN_PLATE_REGEX: re.Pattern[str] = re.compile(
-    r"(?:"
-    rf"({STATE_PREFIX_PATTERN})[\s.-]?(?:0[1-9]|[1-9]\d|[1-9])[\s.-]?([A-HJ-NP-Za-hj-np-z]{{1,3}})[\s.-]?(\d{{4}})"
-    r"|"
-    rf"({STATE_PREFIX_PATTERN})[\s.-]?(?:0[1-9]|[1-9]\d)[\s.-]?(\d{{4}})"
-    r")",
-    re.IGNORECASE,
+    rf"(?:{STATE_PREFIX_PATTERN})"
+    r"(?:(?:0[1-9]|[1-9]\d?)[A-HJ-NP-Z]{1,3}\d{2,4}"
+    r"|(?:0[1-9]|[1-9]\d)\d{4})"  # vintage plates without a series
 )
+
+# Trade certificates (dealer / test-drive plates): SS DD TC NNNN, with an optional letter on either side of "TC" and up to
+# two behind the number, e.g. MH14TCD204, DL14CTC0153, MH14TC206AN. Matched as read, never normalised.
+TRADE_PLATE_REGEX: re.Pattern[str] = re.compile(
+    rf"(?:{STATE_PREFIX_PATTERN})(?:0[1-9]|[1-9]\d)[A-Z]?TC[A-Z]?\d{{2,4}}[A-Z]{{0,2}}"
+)
+
+# One extra letter behind the state code, as in GJW-1-15-A-1138. Matched as read, never normalised.
+EXTRA_LETTER_PLATE_REGEX: re.Pattern[str] = re.compile(rf"(?:{STATE_PREFIX_PATTERN})[A-Z]\d{{3}}[A-Z]\d{{4}}")
+
+
+def is_valid_plate(text: str) -> bool:
+    """Return True if clean text (uppercase, no separators) is a whole Indian plate; never searches inside longer text."""
+    return any(rx.fullmatch(text) for rx in (INDIAN_PLATE_REGEX, TRADE_PLATE_REGEX, EXTRA_LETTER_PLATE_REGEX))

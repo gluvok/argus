@@ -6,30 +6,30 @@ import pytest
 from PIL import Image
 
 from app.services.detector import VehicleDetector
-from app.services.detector.geometry import is_contained
+from app.services.detector.box import BoundingBox
 from app.services.ocr.spatial import enhance_contrast
-from app.services.plate_rules import normalize_candidate_strings, parse_plate_info
-from app.services.plate_rules.normalizers import normalize_8_char, normalize_9_char
+from app.services.plate_rules import (
+    PlateRead,
+    best_plate_read,
+    normalize_candidate_strings,
+)
+from app.services.plate_rules.normalizers import normalize_layouts
 from tests.helpers import yolo_model
 
 
 def test_is_contained_geometric_evaluations():
     # Inner box fully inside outer box
-    inner = (30, 30, 50, 50)
-    outer = (10, 10, 100, 100)
-    assert is_contained(inner, outer, threshold=0.80) is True
+    outer = BoundingBox(10, 10, 100, 100)
+    assert outer.contains((30, 30, 50, 50), 0.80) is True
 
     # Inner box partially overlapping (around 25% overlap)
-    partial_inner = (5, 5, 25, 25)
-    assert is_contained(partial_inner, outer, threshold=0.80) is False
+    assert outer.contains((5, 5, 25, 25), 0.80) is False
 
     # Non-overlapping boxes
-    disjoint_inner = (150, 150, 200, 200)
-    assert is_contained(disjoint_inner, outer, threshold=0.80) is False
+    assert outer.contains((150, 150, 200, 200), 0.80) is False
 
     # Degenerate zero-area boxes
-    zero_box = (10, 10, 10, 10)
-    assert is_contained(zero_box, outer, threshold=0.80) is False
+    assert outer.contains((10, 10, 10, 10), 0.80) is False
 
 
 @patch("app.services.detector.VehicleDetector.get_model")
@@ -45,15 +45,15 @@ def test_cab_occupant_counted_as_human_not_vehicle(mock_get_model, sample_image_
 
 def test_expanded_9_and_8_char_normalizations():
     # 9-char plate with 3-digit registration number: RJ 09 GA 165
-    res_9 = normalize_9_char("RJ09GA165", "RJ")
+    res_9 = normalize_layouts("RJ09GA165", "RJ")
     assert any("RJ09GA165" in cand for cand in res_9)
 
     # 9-char plate with series 'I' misread: RJ 09 IA 165 -> RJ 09 JA 165
-    res_9_series = normalize_9_char("RJ09IA165", "RJ")
+    res_9_series = normalize_layouts("RJ09IA165", "RJ")
     assert any("JA" in cand for cand in res_9_series)
 
     # 8-char plate with single-digit district and 3-digit number: DL 1 CX 274
-    res_8 = normalize_8_char("DL1CX274", "DL")
+    res_8 = normalize_layouts("DL1CX274", "DL")
     assert any("DL1CX274" in cand for cand in res_8)
 
     # Full candidate normalization pipeline for 9-char plate
@@ -62,11 +62,11 @@ def test_expanded_9_and_8_char_normalizations():
 
 
 @pytest.mark.parametrize(
-    ("raw", "plate", "state"),
-    [("0D01AB1234", "OD01AB1234", "Odisha"), ("7G01AB1234", "TG01AB1234", "Telangana"), ("TC01AB1234", "TG01AB1234", "Telangana")],
+    ("raw", "plate"),
+    [("0D01AB1234", "OD01AB1234"), ("7G01AB1234", "TG01AB1234"), ("TC01AB1234", "TG01AB1234")],
 )
-def test_parse_plate_info_corrects_state_prefix(raw, plate, state):
-    assert parse_plate_info(raw) == {"plate": plate, "state": state}
+def test_misread_state_code_is_corrected(raw, plate):
+    assert best_plate_read(raw) == PlateRead(plate, 2)
 
 
 def test_bounded_clahe_contrast_enhancement():

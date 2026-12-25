@@ -9,14 +9,10 @@ CHAR_TO_DIGIT: dict[str, str] = {
     "Z": "2", "A": "4", "S": "5", "E": "6", "G": "6", "T": "7", "B": "8",
 }
 
-DIGIT_TO_CHAR: dict[str, str] = {
-    "0": "O", "1": "I", "2": "Z", "3": "J", "4": "A",
-    "5": "S", "6": "G", "7": "T", "8": "B",
-}
-
-SERIES_CORRECTIONS: dict[str, str] = {
-    "G3": "GJ",
-    "D3": "DJ",
+# Plate series never use I or O, so those become the letters they are misread for.
+SERIES_LETTERS: dict[str, str] = {
+    "0": "D", "O": "D", "1": "J", "I": "J", "2": "Z", "3": "J",
+    "4": "A", "5": "S", "6": "G", "7": "T", "8": "B",
 }
 
 

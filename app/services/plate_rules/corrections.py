@@ -9,4 +9,5 @@ STATE_PREFIX_CORRECTIONS: dict[str, str] = {
     "7S": "TS", "7G": "TG", "TC": "TG", "OL": "DL", "QL": "DL",
     "1L": "DL", "RA": "KA", "NP": "MP", "M0": "MP", "PJ": "RJ",
     "0P": "UP", "OP": "UP", "7N": "TN", "1N": "TN",
+    "UR": "UP", "MK": "MH", "MM": "MH", "HH": "MH", "NH": "MH",
 }

@@ -1,7 +1,9 @@
 """Extract license plates from image using OCR tokens, spatial lines, and candidates."""
 
+from collections.abc import Callable
 from typing import Any
 
+import numpy as np
 from PIL import Image
 
 from app.services.ocr.rapidocr import run_rapidocr_inference
@@ -12,16 +14,13 @@ from app.services.ocr.spatial import (
     collect_candidates,
     suppress_overlapping_candidates,
 )
+from app.services.plate_rules import PlateRead
 
 
-def extract_plates(img_pil: Image.Image, engine_getter: Any, parse_fn: Any) -> list[dict[str, Any]]:
-    """Extract and validate Indian license plates from a PIL image array."""
-    raw_items = run_rapidocr_inference(img_pil, engine_getter)
-    if not raw_items:
-        return []
-    clean_tokens, raw_summary = clean_and_filter_tokens(raw_items)
-    lines = cluster_horizontal_lines(clean_tokens)
-    pairs = build_spatial_pairs(clean_tokens)
-    candidates = collect_candidates(clean_tokens, lines, pairs, raw_summary, parse_fn)
-    candidates.sort(key=lambda c: (round(c.confidence, 2), len(c.info.get("plate", "")), -c.rank, c.y_pos), reverse=True)
-    return [c.info for c in suppress_overlapping_candidates(candidates)]
+def extract_plates(img_pil: Image.Image, engine: Callable[[np.ndarray], Any]) -> list[PlateRead]:
+    """Return the Indian plates RapidOCR reads in an image, best first."""
+    tokens = clean_and_filter_tokens(run_rapidocr_inference(img_pil, engine))
+    lines = cluster_horizontal_lines([t for t in tokens if not t.is_piece])
+    candidates = collect_candidates(tokens, lines, build_spatial_pairs(tokens))
+    candidates.sort(key=lambda c: (-c.doubt, round(c.confidence, 2), c.y_pos), reverse=True)
+    return [PlateRead(c.plate, c.doubt) for c in suppress_overlapping_candidates(candidates)]

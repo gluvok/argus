@@ -1,24 +1,20 @@
 """Tests for Indian plate rules: TG, 11-char series, HSRP prefixes, phone/decal filters, and 2-line plates."""
 
-from unittest.mock import patch
-
-from app.schemas import OCRToken
-from app.services.image_processing import load_rgb
-from app.services.ocr import PlateRecognizer
-from app.services.ocr.spatial import collect_candidates
 from app.services.plate_rules import (
+    PlateRead,
+    best_plate_read,
     is_decal_word,
     is_phone_number,
+    is_valid_plate,
     normalize_candidate_strings,
-    parse_plate_info,
 )
 from app.services.plate_rules.states import STATE_CODES
-from tests.helpers import rapidocr_engine
+from tests.helpers import rapidocr_plates
 
 
 def test_tg_telangana_state_code():
     assert STATE_CODES["TG"] == "Telangana"
-    assert parse_plate_info("TG09AB1234") == {"plate": "TG09AB1234", "state": "Telangana"}
+    assert best_plate_read("TG09AB1234") == PlateRead("TG09AB1234", 0)
 
 
 def test_11_character_plate_normalization():
@@ -27,8 +23,8 @@ def test_11_character_plate_normalization():
     normalized = normalize_candidate_strings(raw)
     assert "DL01CAA1238" in normalized
 
-    assert parse_plate_info("DL01CAA1234") == {"plate": "DL01CAA1234", "state": "Delhi"}
-    assert parse_plate_info("MH02CRB1234") == {"plate": "MH02CRB1234", "state": "Maharashtra"}
+    assert best_plate_read("DL01CAA1234") == PlateRead("DL01CAA1234", 0)
+    assert best_plate_read("MH02CRB1234") == PlateRead("MH02CRB1234", 0)
 
 
 def test_hsrp_ind_prefix_stripping():
@@ -36,7 +32,7 @@ def test_hsrp_ind_prefix_stripping():
     normalized = normalize_candidate_strings(raw)
     assert "MH12AB1234" in normalized
 
-    assert parse_plate_info(raw) == {"plate": "MH12AB1234", "state": "Maharashtra"}
+    assert best_plate_read(raw) == PlateRead("MH12AB1234", 0)
 
 
 def test_phone_number_filtering():
@@ -48,12 +44,11 @@ def test_phone_number_filtering():
     assert is_decal_word("IND") is True
 
 
-@patch("app.services.ocr.recognizer.get_rapidocr_engine")
-def test_multi_token_2_line_plate_reconstruction(mock_get_engine, sample_image_bytes):
+def test_multi_token_2_line_plate_reconstruction():
     """Plate split into 4 tokens across 2 lines (RJ 09 / GA 0165) must be reconstructed."""
     # Line 1: 'RJ' (box: x=10..30, y=10..25) and '09' (box: x=35..55, y=10..25)
     # Line 2: 'GA' (box: x=10..30, y=30..45) and '0165' (box: x=35..75, y=30..45)
-    mock_get_engine.return_value = rapidocr_engine(
+    results = rapidocr_plates(
         txts=["RJ", "09", "GA", "0165"],
         scores=[0.95, 0.96, 0.98, 0.97],
         boxes=[
@@ -63,27 +58,19 @@ def test_multi_token_2_line_plate_reconstruction(mock_get_engine, sample_image_b
             [[35.0, 30.0], [75.0, 30.0], [75.0, 45.0], [35.0, 45.0]],
         ],
     )
-    recognizer = PlateRecognizer()
-    results = recognizer._extract_plates_from_image_array(load_rgb(sample_image_bytes))
-
-    assert len(results) == 1
-    assert results[0]["plate"] == "RJ09GA0165"
-    assert results[0]["state"] == "Rajasthan"
-    assert results[0]["confidence"] > 0.90
-    assert results[0]["box"] == (10, 10, 75, 45)
+    assert results == [PlateRead("RJ09GA0165", 0)]
 
 
 def test_military_diplomatic_and_vintage_plates():
     # Military plate rejected for commercial weighment
-    assert parse_plate_info("21D123456A") is None
-    assert parse_plate_info("^21D123456A") is None
+    assert not is_valid_plate("21D123456A")
 
     # Diplomatic plates (CD, UN) rejected for commercial weighment
-    assert parse_plate_info("77CD01") is None
-    assert parse_plate_info("01UN12") is None
+    assert not is_valid_plate("77CD01")
+    assert not is_valid_plate("01UN12")
 
     # Vintage no-series plate retained
-    assert parse_plate_info("DL011234") == {"plate": "DL011234", "state": "Delhi"}
+    assert is_valid_plate("DL011234")
 
 
 def test_hsrp_misread_and_phone_contact_prefixes():
@@ -100,32 +87,20 @@ def test_hsrp_misread_and_phone_contact_prefixes():
     cands_in0 = normalize_candidate_strings("IN0DL01A1234")
     assert "DL01A1234" in cands_in0
 
-    # Military OCR arrow marker stripped
-    cands_mil = normalize_candidate_strings("A21D123456A")
-    assert "21D123456A" in cands_mil
-
     # MoRTH series letters I/O replacement
     cands_morth_11 = normalize_candidate_strings("DL01CIA1234")
     assert "DL01CJA1234" in cands_morth_11
 
 
 def test_candidate_ranking_prioritizes_bumper():
-    """Candidate sorting puts the lower bumper plate ahead of a rooftop decal."""
-    # Two tokens with same rank & confidence: roof decal (y=100) vs bumper plate (y=800)
-    tok_roof = OCRToken(text="RJ09GA0165", score=0.95, cx=50.0, cy=100.0, box=(40, 90, 60, 110))
-    tok_bumper = OCRToken(text="MH12AB1234", score=0.95, cx=50.0, cy=800.0, box=(40, 790, 60, 810))
-
-    candidates = collect_candidates([tok_roof, tok_bumper], [], [], "summary")
-    assert len(candidates) >= 2
-    candidates.sort(key=lambda c: (-c.rank, c.confidence, c.y_pos), reverse=True)
-    # Bumper candidate (y=800) must be sorted ahead of roof candidate (y=100)
-    assert candidates[0].info["plate"] == "MH12AB1234"
+    """With equal confidence, the lower bumper plate comes ahead of a rooftop decal."""
+    results = rapidocr_plates(["RJ09GA0165", "MH12AB1234"], [0.95, 0.95], [[40, 90, 60, 110], [40, 790, 60, 810]])
+    assert [r.plate for r in results] == ["MH12AB1234", "RJ09GA0165"]
 
 
-@patch("app.services.ocr.recognizer.get_rapidocr_engine")
-def test_commercial_bus_raw_text_extracts_hr69d4793_over_antil(mock_get_engine, sample_image_bytes):
+def test_commercial_bus_raw_text_extracts_hr69d4793_over_antil():
     """Real 2-line plate HR69 / D4793 must be selected over coerced body decals like ANTIL."""
-    mock_get_engine.return_value = rapidocr_engine(
+    results = rapidocr_plates(
         txts=["POLYCORE WIRE & CABLES", "ANTIL", "mahindra", "auD", "HR69", "D4793", "SPEED"],
         scores=[0.90, 0.88, 0.85, 0.70, 0.95, 0.94, 0.92],
         boxes=[
@@ -138,15 +113,9 @@ def test_commercial_bus_raw_text_extracts_hr69d4793_over_antil(mock_get_engine, 
             [[10.0, 230.0], [70.0, 230.0], [70.0, 255.0], [10.0, 255.0]],
         ],
     )
-    recognizer = PlateRecognizer()
-    results = recognizer._extract_plates_from_image_array(load_rgb(sample_image_bytes))
-
-    assert len(results) >= 1
-    assert results[0]["plate"] == "HR69D4793"
-    assert results[0]["state"] == "Haryana"
+    assert results[0].plate == "HR69D4793"
 
 
 def test_digit_confusion_e_to_six_mapping():
     """'E' in a district digit position is corrected to '6'."""
     assert "HR69D4793" in normalize_candidate_strings("HRE9D4793")
-    assert parse_plate_info("HR69D4793") == {"plate": "HR69D4793", "state": "Haryana"}

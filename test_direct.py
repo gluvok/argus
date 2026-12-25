@@ -6,10 +6,8 @@ import statistics
 import time
 from typing import Any
 
-import numpy as np
-
-from app.schemas import RecognitionResponse
 from app.services.pipeline import recognize_plate_image
+from app.services.warmup import warm_up_models
 
 TESTS_DIR = "tests/images"
 REPORT_FILE = "benchmark_report.md"
@@ -18,16 +16,7 @@ REPORT_FILE = "benchmark_report.md"
 def preload_models() -> None:
     """Preload and warm up Fast-ALPR, YOLO, and RapidOCR models."""
     print("Preloading model weights and warming up inference engines...")
-    from app.services.detector import VehicleDetector
-    from app.services.ocr import warm_up_ocr
-
-    VehicleDetector.warm_up()
-    warm_up_ocr()
-
-    import cv2
-
-    _, buf = cv2.imencode(".jpg", np.zeros((100, 100, 3), dtype=np.uint8))
-    recognize_plate_image(buf.tobytes(), filename="warmup.jpg")
+    warm_up_models()
     print("Model preloading and warmup complete.\n")
 
 
@@ -70,11 +59,7 @@ def serialize_images(directory: str = TESTS_DIR) -> list[str]:
     return final_paths
 
 
-def _build_summary_markdown(
-    stats: dict[str, Any],
-    tier_counts: dict[str, int],
-    rows: list[dict[str, Any]],
-) -> str:
+def _build_summary_markdown(stats: dict[str, Any], rows: list[dict[str, Any]]) -> str:
     """Assemble formatted markdown report content."""
     lines = [
         "# Argus ANPR Benchmark Report\n",
@@ -94,28 +79,19 @@ def _build_summary_markdown(
         f"| **Max Latency** | {stats['max_lat']:.2f} ms |",
         f"| **P95 Latency** | {stats['p95_lat']:.2f} ms |",
         f"| **P99 Latency** | {stats['p99_lat']:.2f} ms |\n",
-        "## 2. Latency Tier Breakdown\n",
-        "| Tier | Latency Range | Count | Percentage |",
+        "## 2. Detailed Results per Image\n",
+        "| # | Image | Plates Detected | Latency (ms) |",
         "|---|---|---|---|",
-        f"| **Fast-ALPR Full-Frame** | $\\le 50\\text{{ ms}}$ | {tier_counts['fast']} | {tier_counts['fast'] / stats['total'] * 100:.1f}% |",
-        f"| **Crop / Secondary Tier** | $50\\text{{--}}200\\text{{ ms}}$ | {tier_counts['medium']} | {tier_counts['medium'] / stats['total'] * 100:.1f}% |",
-        f"| **RapidOCR Fallback Tier** | $> 200\\text{{ ms}}$ | {tier_counts['slow']} | {tier_counts['slow'] / stats['total'] * 100:.1f}% |\n",
-        "## 3. Detailed Results per Image\n",
-        "| # | Image | Plates Detected | Latency (ms) | Speed Tier |",
-        "|---|---|---|---|---|",
     ]
     for r in rows:
         plates_str = ", ".join(f"`{p}`" for p in r["plates"]) if r["plates"] else "*None*"
-        lines.append(f"| {r['index']} | `{r['filename']}` | {plates_str} | {r['latency']:.2f} | {r['tier']} |")
+        lines.append(f"| {r['index']} | `{r['filename']}` | {plates_str} | {r['latency']:.2f} |")
 
     return "\n".join(lines) + "\n"
 
 
-def generate_report(records: list[dict[str, Any]], total_wall: float) -> str:
+def generate_report(records: list[dict[str, Any]], total_wall: float) -> None:
     """Compute benchmark statistics and write out markdown report."""
-    if not records:
-        return "No records to report."
-
     latencies = [r["latency"] for r in records]
     with_plates = sum(1 for r in records if r["plates"])
     total_plates = sum(len(r["plates"]) for r in records)
@@ -140,17 +116,7 @@ def generate_report(records: list[dict[str, Any]], total_wall: float) -> str:
         "p99_lat": p99,
     }
 
-    tier_counts = {
-        "fast": sum(1 for l in latencies if l <= 50.0),
-        "medium": sum(1 for l in latencies if 50.0 < l <= 200.0),
-        "slow": sum(1 for l in latencies if l > 200.0),
-    }
-
-    for r in records:
-        lat = r["latency"]
-        r["tier"] = "Fast-ALPR (≤50ms)" if lat <= 50.0 else ("Crop (50-200ms)" if lat <= 200.0 else "RapidOCR (>200ms)")
-
-    report_md = _build_summary_markdown(stats, tier_counts, records)
+    report_md = _build_summary_markdown(stats, records)
     with open(REPORT_FILE, "w") as f:
         f.write(report_md)
 
@@ -161,29 +127,24 @@ def generate_report(records: list[dict[str, Any]], total_wall: float) -> str:
     print(f"Median (P50):     {stats['med_lat']:.2f} ms")
     print(f"95th Percentile:  {stats['p95_lat']:.2f} ms")
     print(f"Min / Max:        {stats['min_lat']:.2f} ms / {stats['max_lat']:.2f} ms")
-    print(f"Fast-ALPR Ratio:  {tier_counts['fast']}/{stats['total']} ({tier_counts['fast'] / stats['total'] * 100:.1f}%)")
     print(f"Report saved to:  {REPORT_FILE}\n{'=' * 60}\n")
 
-    return report_md
 
-
-def test_models() -> list[RecognitionResponse]:
+def test_models() -> None:
     """Preload models, serialize test images, run ANPR pipeline, and generate benchmark performance report."""
     image_paths = serialize_images(TESTS_DIR)
     if not image_paths:
         print(f"No test images found in '{TESTS_DIR}'.")
-        return []
+        return
 
     preload_models()
 
-    responses: list[RecognitionResponse] = []
     records: list[dict[str, Any]] = []
 
     start_wall = time.time()
     for idx, img_path in enumerate(image_paths, start=1):
         filename = os.path.basename(img_path)
         resp = recognize_plate_image(img_path, filename=filename)
-        responses.append(resp)
         plate_nums = [r.plate for r in resp.results]
         records.append({
             "index": idx,
@@ -195,8 +156,6 @@ def test_models() -> list[RecognitionResponse]:
 
     total_wall = time.time() - start_wall
     generate_report(records, total_wall)
-
-    return responses
 
 
 if __name__ == "__main__":
