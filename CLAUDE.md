@@ -50,7 +50,7 @@ deploy/argus.container     Podman Quadlet unit for the Pi
 
 ## Request path in one breath
 
-`POST /recognize` → `file.read()` → semaphore → `asyncify(decode_image)` (MIME + format check, EXIF-oriented RGB, one decode) → `asyncify(recognize_plate_image)` in a worker thread → `_execute_cascade` → `_build_response`.
+`POST /recognize` → size check (`MAX_UPLOAD_BYTES`) → semaphore → `file.read()` → `asyncify(decode_image)` (MIME + format check, EXIF-oriented RGB, one decode) → `asyncify(recognize_plate_image)` in a worker thread → `_execute_cascade` → `_build_response`.
 
 Cascade (`app/services/pipeline/orchestrator.py`), each tier runs only if no earlier tier gave a *clean* read (`doubt == 0`) of the largest vehicle; without one, the least doubtful read of the leading (largest readable) vehicle wins. `merge.py` keeps reads per `vehicle_box`, so a background vehicle's clean plate can't replace the main vehicle's doubtful one. A plate both engines read is certain (doubt 0), and between reads that differ only in M/N the M wins:
 1. Fast-ALPR on vehicle crops (largest box first) — `vehicle_box` set.
@@ -72,7 +72,7 @@ Crop scans stop at the first vehicle that yields a plate. With `ENABLE_MULTI_VEH
 - **Warm-up failures are non-fatal** (`app/core/lifespan.py`): the server starts and `/health` still says `healthy` even if a model failed to load. `/health` is static.
 - **Doubt** (`plate_rules/resolver.py`): how far a plate is from the OCR text (2 per changed character, +1 for unusual layouts such as a 2–3 digit number, +1 for text either engine scored below 0.80, or for Fast-ALPR an N in the series or the state `NL`; being unsure never pushes a read past `MAX_DOUBT`). Reads above `MAX_DOUBT` are dropped. `PlateResult.doubt` is `exclude=True`: internal, not in the API.
 - **Trade certificate (TC) plates** match `TRADE_PLATE_REGEX` and are returned as read; never run the positional letter/digit maps on them.
-- **No-plate is success:** `200` with `"results": []`, only when no plate box was detected either. `matches_format = false` marks raw text that is not a valid plate: consumers must check it.
+- **No-plate is success:** `200` with `"results": []`, when no plate box was detected either, or its text could not be read or can't be a plate (under 5 characters, not mixed letters and digits, or a decal word/phone number). `matches_format = false` marks raw text that is not a valid plate: consumers must check it.
 - **`human_count`** is counted from the Stage 1 YOLO pass (COCO class 0, `HUMAN_CONF_THRESH`), whole frame, every request, regardless of tier; `count_humans` in `app/services/detector/parser.py`.
 - `constants.VERSION` reports `"dev"` at runtime: there's no `[build-system]`, so `uv sync` never installs `argus` as a distribution for `importlib.metadata` to find.
 - `app/core/constants.py` sets `YOLO_CONFIG_DIR=.cache/ultralytics` at import time (keeps Ultralytics settings out of the home directory). Importing it has side effects, and it must be imported before `ultralytics` (see the `isort: skip` imports in `app/services/detector/`; guarded by `test_ultralytics_config_dir_is_isolated`).

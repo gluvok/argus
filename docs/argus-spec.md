@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Service | Argus ANPR Microservice (`pyproject.toml` `name = "argus"`, `version = "0.1.0"`) |
-| Source of truth | `app/` — derived from code at `main` `1b4e1b9`, 2026-11-21 |
+| Source of truth | `app/` — derived from code at `main` `286e9c2`, 2026-12-26 |
 | Consumers | Hermes (runs on the same Pi host), Janus |
 | Transport | HTTP/1.1 REST, JSON responses, `multipart/form-data` request |
 | Bind | `127.0.0.1:8000` — loopback only, consumers must be on the same host |
@@ -55,7 +55,7 @@ Not in the response: per-plate confidence, plate bounding box, state name, which
 
 **Ordering.** Tier 1/3: vehicle order (largest box area first), then engine-candidate order within a vehicle. Tier 2: Fast-ALPR candidates, least doubtful first, then by weakest-character confidence. Tier 4: RapidOCR candidate rank (§3.3). With the default `ENABLE_MULTI_VEHICLE_OCR=false`, crop tiers return plates from **only the first vehicle that yields one** — for a weighbridge with one vehicle, `results[0]` is the answer.
 
-**Response header** on every response: `X-Process-Time-Ms: <float>` — full middleware round-trip including queueing.
+**Response header** on every response except a 500 `InternalServerError`: `X-Process-Time-Ms: <float>` — full middleware round-trip including queueing.
 
 ### 1.2 `GET /health`
 
@@ -63,7 +63,7 @@ Static. `{"status": "healthy", "service": "Argus ANPR Microservice", "version": 
 
 ### 1.3 `GET /`
 
-`{"name": "Argus ANPR Microservice", "version": "dev", "status": "running", "docs": "/docs"}`. `version` comes from installed package metadata (`importlib.metadata.version("argus")`), falling back to `"dev"`. Because `pyproject.toml` has no `[build-system]`, `uv sync` does not install `argus` as a distribution, so in practice (dev and Pi) the value is `"dev"`, not the `0.1.0` in `pyproject.toml` / README. Don't use it for compatibility checks.
+`{"name": "Argus ANPR Microservice", "version": "dev", "status": "running", "docs": "/docs"}`. `version` comes from installed package metadata (`importlib.metadata.version("argus")`), falling back to `"dev"`. Because `pyproject.toml` has no `[build-system]`, `uv sync` does not install `argus` as a distribution, so in practice (dev and Pi) the value is `"dev"`, not the `0.1.0` in `pyproject.toml`. Don't use it for compatibility checks.
 
 ### 1.4 Docs
 
@@ -96,7 +96,7 @@ Source: `app/api/errors.py`, `app/core/exceptions.py`. Every Argus-handled error
 | 422 | `RequestValidationError` | `file` part missing / malformed multipart; `details` = FastAPI `exc.errors()` list | No |
 | 500 | `ContractViolation` | internal `require`/`ensure` invariant failed; `details` = violation message string | Maybe once |
 | 500 | `InternalServerError` | any other unhandled exception (for example a YOLO failure in Stage 1). **A Fast-ALPR failure in tier 1 or 2 is not a 500:** it is logged at `ERROR` and the cascade falls back to RapidOCR, so the `200` still carries `human_count` | Yes, with backoff |
-| 500 | `ANPRServiceError` | base domain error (not raised directly today) | Yes |
+| 500 | `ANPRServiceError` | base domain error (raised internally when Fast-ALPR fails, but caught and logged there, so it doesn't reach the client today) | Yes |
 | 404 / 405 | — | unknown route / wrong method: Starlette default body `{"detail": "..."}`, **not** `APIErrorResponse` | No |
 
 Validation order for `/recognize`: file size (at once, without waiting for a slot) → content-type → empty → format sniff → full decode, all but the first in `decode_image` in a worker thread while holding a semaphore slot, so at most `MAX_CONCURRENT_INFERENCES` uploads are decoded at once. Any other invalid upload therefore waits for a slot before it gets its 400.
@@ -192,7 +192,7 @@ Fast-ALPR ONNX providers: everything `onnxruntime.get_available_providers()` rep
 1. RapidOCR drops text it scores below 0.5. Strip the rest to `[A-Z0-9]`; drop chunks < 2 chars, decal words, phone numbers. A text with spaces also yields its words as *pieces*. The same text at two places counts twice, but is never joined to itself.
 2. Cluster into lines: vertical box overlap ≥ 0.4 of the shorter box.
 3. Candidate strings from: each token; each multi-token line (whole texts only); each adjacent line pair (two-row plates), also with the lower line inserted after the first token (`MH14 / GN` beside a tall `9239`); spatial pairs with the next 5 different texts, with centroid distance ≤ 150 px and |Δcx| ≤ 90 px (or the taller text's height on close-ups, if that is more), never two tokens from the same OCR box.
-4. Each string is expanded (§3.4); the least doubtful permutation that is a valid plate becomes a candidate with confidence = mean token score. Each piece used adds 2 doubt, and a text scoring < `RAPIDOCR_CLEAN_CONF` (0.80) adds 1; candidates above `MAX_DOUBT` are dropped.
+4. Each string is expanded (§3.4); the least doubtful permutation that is a valid plate becomes a candidate with confidence = mean token score. Each piece used adds 2 doubt; candidates above `MAX_DOUBT` are dropped. After that, a text scoring < `RAPIDOCR_CLEAN_CONF` (0.80) adds 1, capped at `MAX_DOUBT`, so a low score alone never drops a read.
 5. Rank by least doubt, then `(round(conf, 2), y_pos)` desc, then greedy NMS: drop if equal to a selected plate, doubtful and within 2 edits of one, IoU > 0.15, or ≥60% containment. With `ENABLE_MULTI_VEHICLE_OCR=false` the pipeline also drops clean near-copies (≤2 edits): one truck often carries its number twice.
 6. If nothing is read cleanly: one retry on a contrast-enhanced image — upscale ≤2× if short side < 300 px, CLAHE (clip 2.5, 8×8), black-hat subtraction, unsharp mask.
 
@@ -207,8 +207,8 @@ Engine errors are logged and count as no plate, per vehicle crop, so the other c
 - **Trade certificates** (`TRADE_PLATE_REGEX`): `STATE DD [A-Z]? TC [A-Z]? N{2-4} [A-Z]{0-2}`, e.g. `MH14TCD204`, `TN19TC91`, `MH14TC206AN`. Matched before the standard layouts and returned as read: only the state code is ever corrected.
 - **Extra letter** (`EXTRA_LETTER_PLATE_REGEX`): `STATE [A-Z] NNN [A-Z] NNNN`, e.g. `GJW-1-15-A-1138`. Matched exactly as read, with 1 doubt.
 - **Expansion** (`expander.py`, `normalizers.py`): strip HSRP prefixes `IND`, `1ND`, `IN0`, `IIND`, `IN`, `ND` and a `TEMP` marking (every way of reading the badge is tried: `INDL01…` is `IN` + `DL01…`); try dropping one leading noise char, or a fifth trailing digit `1` (the plate border) from an 11+ char text; apply the two-char state-prefix OCR fixes (e.g. `W8`→`WB`, `R3`→`RJ`, `0D`→`OD`); then fit every layout of the same length (1–2 district digits, 1–3 series letters, 2–4 number digits) with positional maps — letters→digits in district/number slots (`O/D/Q→0`, `I/L/H→1`, `Z→2`, `A→4`, `S→5`, `E/G→6`, `T→7`, `B→8`), digits→letters in the series slot (`3→J`), series `I→J`, `O→D` (MoRTH-prohibited letters).
-- **Doubt** (`resolver.py`): 2 per character changed from the OCR text, +1 for a number shorter than 4 digits or no series (+3 after a 3-letter series), +1 for a one-digit district in a state that zero-pads. 0 is a clean read; above `MAX_DOUBT` (2) the read is dropped. Internal only, never in the response.
-- **Rejects:** word blacklist (`TATA`, `GOODS`, `FASTAG`, `NATIONAL`, `PERMIT`…), substrings (`CARRIER`, `LEYLAND`, `TRANSPORT`, `NATIONALPERMIT`, `FASTAG`, `DIESEL`), and 10-digit Indian mobile numbers (optional `MOB/PH/TEL/CALL/CONTACT` prefix).
+- **Doubt** (`resolver.py`): 2 per character changed from the OCR text, +1 for a number shorter than 4 digits, no series, or letters behind a trade certificate's number (+3 for a short number after a 3-letter series, except on trade certificates), +1 for a one-digit district in a state that zero-pads. 0 is a clean read; above `MAX_DOUBT` (2) the read is dropped. Internal only, never in the response.
+- **Rejects:** word blacklist (`TATA`, `GOODS`, `NATIONAL`, `PERMIT`…), substrings (`CARRIER`, `LEYLAND`, `TRANSPORT`, `NATIONALPERMIT`, `FASTAG`, `DIESEL`), and 10-digit Indian mobile numbers (optional `MOB/PH/TEL/CALL/CONTACT` prefix).
 
 Not supported: BH-series (`22BH1234AA`), diplomatic, and non-Indian formats: they come back as raw text with `matches_format=false`.
 
@@ -233,7 +233,7 @@ Not supported: BH-series (`22BH1234AA`), diplomatic, and non-Indian formats: the
 | `ENABLE_MULTI_VEHICLE_OCR` | env or `.env` in CWD (`pydantic-settings`, `extra="ignore"`) | `false` | `true` → crop tiers scan every vehicle, and the cascade goes on until each one has a clean read, instead of stopping at the first vehicle with a hit. It doesn't go on just for a vehicle, other than the largest, on which the Fast-ALPR detector saw no plate. One whose plate is visible but unreadable costs all six tiers; vehicles that have a clean read are not scanned again. A plate read only on the full frame is returned only if no vehicle has a read |
 | `YOLO_CONFIG_DIR` | set by `app/core/constants.py` at import | `<CWD>/.cache/ultralytics` | isolates Ultralytics settings |
 
-Everything else (thresholds, limits) is a code constant in `app/core/constants.py` and requires a redeploy. On the Pi, set the flag with an `Environment=` line under `[Container]` in `/etc/containers/systemd/argus.container.d/local.conf`, then `daemon-reload` and restart.
+Everything else (thresholds, limits) is a code constant, mostly in `app/core/constants.py` (some sit in the module that uses them, e.g. `app/services/detector/constants.py`), and requires a redeploy. On the Pi, set the flag with an `Environment=` line under `[Container]` in `/etc/containers/systemd/argus.container.d/local.conf`, then `daemon-reload` and restart.
 
 ---
 
@@ -258,7 +258,7 @@ Operations (standard systemd, not wrapped by Argus): `systemctl status argus`, `
 ## 7. Integration checklist for Hermes / Janus
 
 1. Call `http://127.0.0.1:8000/recognize` from the same host; Argus is unreachable off-box by design.
-2. Send one JPEG < 8 MiB and at most 25 megapixels as multipart field `file` with `Content-Type: image/jpeg` (or `application/octet-stream`).
+2. Send one JPEG of at most 30 MB and 25 megapixels as multipart field `file` with `Content-Type: image/jpeg` (or `application/octet-stream`).
 3. Treat `200` + `results: []` as "no plate read", and a result with `matches_format: false` as "plate seen but not recognised" (show the text to a person; never open the gate on it). Both are business outcomes, not failures. Use `results[0].plate` as the primary read.
 4. Retry only on 5xx (and connection errors while systemd restarts the unit, ~5 s). Never retry 400/422.
 5. Branch on `error_type`, not on `message` text.

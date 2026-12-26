@@ -9,7 +9,7 @@ Reads Indian vehicle number plates from an uploaded image for weighbridge gateke
 
 ## How it works
 
-Each image goes through Stage 1 **vehicle detection** with YOLO26n (OpenVINO, `yolo26n_openvino_model/`). Vehicles are sorted largest-first, then Stage 2 **plate reading** runs a 6-tier cascade. Each tier runs only if no earlier tier read a plate cleanly (or both engines read the same plate, which counts as certain); if none does, the least doubtful read of the largest readable vehicle is returned. A later tier can correct that vehicle's plate but never swap in another vehicle's:
+Each image goes through Stage 1 **vehicle detection** with YOLO26n (OpenVINO, `yolo26n_openvino_model/`). Vehicles are sorted largest-first, then Stage 2 **plate reading** runs a 6-tier cascade. Each tier runs only if no earlier tier read the largest vehicle's plate cleanly, or any plate if no vehicle was detected (a plate both engines read counts as certain); if none does, the least doubtful read of the largest readable vehicle is returned. A later tier can correct that vehicle's plate but never swap in another vehicle's:
 
 | Tier | Engine | Input | `vehicle_box` | Approx. latency* |
 |---|---|---|---|---|
@@ -87,7 +87,7 @@ curl -X POST "http://127.0.0.1:8000/recognize" \
 - `matches_format`: `false` when the text on the plate matches no known Indian format. `plate` is then the raw text, not a registration number: check this before acting on it.
 - `human_count`: people detected anywhere in the frame (a visible driver counts), `0` when none.
 - **No plate found still returns `200` with `"results": []`.**
-- Every response carries an `X-Process-Time-Ms` header.
+- Every response except a 500 `InternalServerError` carries an `X-Process-Time-Ms` header.
 
 Errors use one JSON shape: `success`, `status_code`, `message`, `error_type`, `details`, `timestamp`.
 
