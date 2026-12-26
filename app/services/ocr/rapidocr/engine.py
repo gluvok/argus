@@ -1,16 +1,10 @@
 """RapidOCR Model Singleton Engine."""
 
-import logging
 import threading
 
 from rapidocr import EngineType, RapidOCR
 
 from app.core.constants import OPENVINO_NUM_THREADS
-
-_rapid_logger = logging.getLogger("RapidOCR")
-_rapid_logger.setLevel(logging.ERROR)
-for _h in _rapid_logger.handlers:
-    _h.setLevel(logging.ERROR)
 
 _rapidocr_instance: RapidOCR | None = None
 _lock = threading.Lock()
@@ -23,6 +17,7 @@ def get_rapidocr_engine() -> RapidOCR:
         with _lock:
             if _rapidocr_instance is None:
                 params = {
+                    "Global.log_level": "error",
                     "Det.engine_type": EngineType.OPENVINO,
                     "Cls.engine_type": EngineType.OPENVINO,
                     "Rec.engine_type": EngineType.OPENVINO,

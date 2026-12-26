@@ -1,3 +1,5 @@
+from PIL import Image
+
 from app.schemas import (
     DetectedVehicle,
     DetectionResult,
@@ -26,7 +28,7 @@ def test_recognition_response_valid():
 
 def test_detection_result_valid():
     det = DetectionResult(
-        vehicles=[DetectedVehicle(vehicle_type="car", box=(10, 10, 50, 50))],
+        vehicles=[DetectedVehicle(vehicle_type="car", box=(10, 10, 50, 50), crop=Image.new("RGB", (40, 40)))],
     )
     assert len(det.vehicles) == 1
     assert det.vehicles[0].vehicle_type == "car"

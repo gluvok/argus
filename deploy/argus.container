@@ -1,0 +1,27 @@
+# Podman Quadlet unit: copy to /etc/containers/systemd/ on the Pi (see README, "Deploying").
+[Unit]
+Description=Argus ANPR FastAPI Microservice
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=ghcr.io/gluvok/argus:latest
+ContainerName=argus
+AutoUpdate=registry
+# Loopback only: Argus has no authentication.
+PublishPort=127.0.0.1:8000:8000
+# Keeps the downloaded Fast-ALPR models: each start makes a new container, maybe without internet.
+Volume=argus-models:/root/.cache
+# The unit counts as started only once /health answers, so a broken update is rolled back.
+HealthCmd=python -c "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=5)"
+HealthInterval=30s
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=5
+# Covers the first image pull.
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

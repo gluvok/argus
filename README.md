@@ -9,7 +9,7 @@ Reads Indian vehicle number plates from an uploaded image for weighbridge gateke
 
 ## How it works
 
-Each image goes through Stage 1 **vehicle detection** with YOLO26n (OpenVINO, `yolo26n_openvino_model/`). Vehicles are sorted largest-first, then Stage 2 **plate reading** runs a 4-tier cascade. Each tier runs only if all earlier tiers found nothing:
+Each image goes through Stage 1 **vehicle detection** with YOLO26n (OpenVINO, `yolo26n_openvino_model/`). Vehicles are sorted largest-first, then Stage 2 **plate reading** runs a 6-tier cascade. Each tier runs only if no earlier tier read a plate cleanly (or both engines read the same plate, which counts as certain); if none does, the least doubtful read of the largest readable vehicle is returned. A later tier can correct that vehicle's plate but never swap in another vehicle's:
 
 | Tier | Engine | Input | `vehicle_box` | Approx. latency* |
 |---|---|---|---|---|
@@ -17,8 +17,10 @@ Each image goes through Stage 1 **vehicle detection** with YOLO26n (OpenVINO, `y
 | 2 | Fast-ALPR | full frame (covers non-COCO vehicles such as tractors) | `null` | ~30–50 ms |
 | 3 | RapidOCR (OpenVINO) + 2D spatial token pairing + contrast retry | vehicle crops | set | ~120–180 ms |
 | 4 | RapidOCR | full frame | `null` | ~220–280 ms |
+| 5 | RapidOCR on the enlarged plate box | vehicle crops | set | not measured on the Pi |
+| 6 | RapidOCR on the enlarged plate box | full frame | `null` | not measured on the Pi |
 
-Every candidate is normalised and validated against Indian registration rules (state codes, OCR-confusion fixes, HSRP `IND` prefix, decal and phone-number filters) in `app/services/plate_rules/`.
+Every candidate is normalised and validated against Indian registration rules (state codes, OCR-confusion fixes, HSRP `IND` prefix, decal and phone-number filters) in `app/services/plate_rules/`. Numbers may have 2–4 digits. A read is *clean* when no character had to be changed, the plate has a full 4-digit number, and Fast-ALPR was sure of every character; plates that need more than one change are dropped rather than guessed. Trade certificate plates (`MH14TCD204`) have their own pattern and are returned as read.
 
 \* Historical figures. Measure on your hardware with `uv run python test_direct.py`.
 
@@ -40,9 +42,9 @@ Optional `.env` in the working directory (see `.env.example`):
 
 | Variable | Default | Effect |
 |---|---|---|
-| `ENABLE_MULTI_VEHICLE_OCR` | `false` | `true` returns plates from every vehicle in the frame instead of stopping at the first vehicle with a match |
+| `ENABLE_MULTI_VEHICLE_OCR` | `false` | `true` returns plates from every vehicle in the frame instead of stopping at the first vehicle with a match. Slower: further tiers run while a vehicle with a visible plate is still unread |
 
-Thresholds, host and port are code constants in `app/core/constants.py`.
+Thresholds are code constants in `app/core/constants.py`. Set host and port on the `fastapi` command line.
 
 ### Checks (run before every push)
 
@@ -73,7 +75,7 @@ curl -X POST "http://127.0.0.1:8000/recognize" \
 ```json
 {
   "results": [
-    { "plate": "RJ09GA0165", "vehicle_box": [10, 10, 50, 50], "execution_time_ms": 31.42 }
+    { "plate": "RJ09GA0165", "vehicle_box": [10, 10, 50, 50], "execution_time_ms": 31.42, "matches_format": true }
   ],
   "human_count": 1,
   "execution_time_ms": 31.42
@@ -82,6 +84,7 @@ curl -X POST "http://127.0.0.1:8000/recognize" \
 
 - `plate`: uppercase, no separators.
 - `vehicle_box`: `[x1, y1, x2, y2]` in image pixels, or `null` when the plate came from a full-frame tier.
+- `matches_format`: `false` when the text on the plate matches no known Indian format. `plate` is then the raw text, not a registration number: check this before acting on it.
 - `human_count`: people detected anywhere in the frame (a visible driver counts), `0` when none.
 - **No plate found still returns `200` with `"results": []`.**
 - Every response carries an `X-Process-Time-Ms` header.
@@ -90,7 +93,7 @@ Errors use one JSON shape: `success`, `status_code`, `message`, `error_type`, `d
 
 | Status | `error_type` | Cause |
 |---|---|---|
-| 400 | `InvalidImageError` | wrong content type, empty file, unsupported or corrupt image |
+| 400 | `InvalidImageError` | wrong content type, empty file, unsupported or corrupt image, more than 25 megapixels or 30 MB |
 | 422 | `RequestValidationError` | missing `file` field |
 | 500 | `InternalServerError` / `ContractViolation` | engine or internal failure |
 
@@ -109,28 +112,45 @@ curl http://127.0.0.1:8000/health
 
 ## Deploying to the Raspberry Pi 5
 
+Every green build of `main` publishes an arm64 image to `ghcr.io/gluvok/argus`. The Pi runs it with Podman (5.0 or newer) as a systemd service, and Podman updates it from there.
+
+GitHub creates the package as private. After the first publish, make it public once under the gluvok organisation's **Packages → argus → Package settings → Change visibility**, so the Pi can pull without logging in.
+
+One-time setup on the Pi:
+
 ```bash
-uv run python scripts/deploy.py --dry-run                   # print every command
-uv run python scripts/deploy.py --host gluvok@hermes.local  # deploy
+sudo podman pull ghcr.io/gluvok/argus:latest          # check that the Pi can reach the image first
+
+# Only if Argus was installed by the old deploy.py: its unit would override this one.
+# Settings in /opt/argus/.env are not read any more; see "Settings on the Pi" below.
+sudo systemctl disable --now argus && sudo rm /etc/systemd/system/argus.service
+
+sudo mkdir -p /etc/containers/systemd
+sudo curl -fsSL -o /etc/containers/systemd/argus.container \
+  https://raw.githubusercontent.com/gluvok/argus/main/deploy/argus.container
+sudo systemctl daemon-reload
+sudo systemctl start argus                            # also starts on every boot from now on
+sudo systemctl enable --now podman-auto-update.timer  # checks for a new image daily, around midnight
 ```
 
-The script makes four SSH passes to the Pi:
-
-1. Prepare `/opt/argus`.
-2. `rsync` the repo, including the model weights in `yolo26n_openvino_model/`.
-3. Run `uv sync` and compile `app/` with Nuitka into a native extension (`app.*.so`), then **delete all `.py` source** from the device.
-4. Install and restart `argus.service`, which binds `127.0.0.1:8000` with `Restart=always`.
-
-Full details are in [docs/argus-spec.md §6](docs/argus-spec.md#6-edge-deployment-raspberry-pi-5).
-
-Separately, merges to `main` trigger `.github/workflows/nuitka.yml`. It builds the same `.so` for arm64 and force-pushes it to the `release` branch.
-
-On the Pi:
+An update restarts the service. If the new version doesn't answer `/health`, Podman goes back to the previous image. Changes to `argus.container` itself are not picked up automatically: download it again, then run `sudo systemctl daemon-reload && sudo systemctl restart argus`.
 
 ```bash
+sudo podman auto-update      # update now instead of waiting for the timer
 systemctl status argus
 journalctl -u argus -f
 ```
+
+**Settings on the Pi** go in `/etc/containers/systemd/argus.container.d/local.conf`, which survives re-downloading the unit. Apply them with the same `daemon-reload` and `restart`.
+
+```ini
+[Container]
+Environment=ENABLE_MULTI_VEHICLE_OCR=true
+# Stay on one version instead of following latest (full commit SHA):
+# Image=ghcr.io/gluvok/argus:<commit-sha>
+```
+
+Full details are in [docs/argus-spec.md §6](docs/argus-spec.md#6-edge-deployment-raspberry-pi-5).
 
 ---
 
@@ -138,7 +158,8 @@ journalctl -u argus -f
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR tier failed` | Fast-ALPR models failed to download on first start | Give the Pi internet once and restart the service, or pre-seed `~/.cache/open-image-models` and `~/.cache/fast-plate-ocr` for the service user |
-| `200` with `results: []` on a clear plate | Plate format not supported (e.g. BH-series), or the text was filtered as a decal | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
+| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR failed` | Fast-ALPR models failed to download at the first start. Later starts use the downloaded files (on the Pi, in the Podman volume `argus-models`) | Restore the internet connection. Argus tries again about once a minute, when a request comes in, and replaces a file whose download was cut off |
+| `matches_format: false` on a clear plate | Plate format not supported (e.g. BH-series) or misread; `plate` holds the raw text | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
+| `200` with `results: []` on a clear plate | The plate detector found no plate, or the text was filtered as a decal | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
 | Requests queue up under load | Only 4 inferences run at once (`MAX_CONCURRENT_INFERENCES`) | Send one request per camera trigger; set a client timeout |
 | Can't reach the service from another machine | Bound to loopback by design | Call it from the same host |

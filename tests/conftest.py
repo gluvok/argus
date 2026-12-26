@@ -41,7 +41,7 @@ def sample_gif_bytes():
     return buf.getvalue()
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def client():
     """Provides a TestClient instance for testing FastAPI endpoints."""
     from fastapi.testclient import TestClient
@@ -52,13 +52,22 @@ def client():
         yield test_client
 
 
+@pytest.fixture
+def logs():
+    """Every log line written during the test, as 'LEVEL message'."""
+    from app.core.logging import logger
+
+    lines: list[str] = []
+    sink_id = logger.add(lambda msg: lines.append(str(msg)), format="{level} {message}")
+    yield lines
+    logger.remove(sink_id)
+
+
 @pytest.fixture(autouse=True)
 def _reset_test_settings():
     """Ensure runtime settings remain strictly at their test baseline across test runs."""
     from app.core.config import settings
 
-    settings.ENABLE_MULTI_VEHICLE_OCR = False
-    yield
     settings.ENABLE_MULTI_VEHICLE_OCR = False
 
 

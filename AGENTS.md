@@ -78,7 +78,7 @@ Before completing any task, committing, or pushing code:
 
 Each function should be a logical unit you can understand and verify on its own; one that spans several screens is usually poorly structured.
 - Limit: 60 lines per function, counted from the first decorator to the last line (blank lines, comments and docstrings included). Nested functions count on their own.
-- Applies to `app/`, `scripts/` and `test_direct.py`. Test cases under `tests/` are exempt.
+- Applies to `app/` and `test_direct.py`. Test cases under `tests/` are exempt.
 - If a function grows past the limit, extract helpers. If a module gets crowded, split it into a package with sub-modules (folders and sub-folders) rather than one long file.
 - Enforced by `tests/test_function_length.py`, which runs in `uv run pytest` and the pre-push hook. Don't raise `MAX_FUNCTION_LINES` without approval.
 

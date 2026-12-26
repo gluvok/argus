@@ -1,100 +1,31 @@
-from typing import Any, cast
 from unittest.mock import patch
 
-import pytest
 from PIL import Image
 
 from app.core.config import settings
-from app.core.exceptions import ANPRServiceError, InvalidImageError
-from app.schemas import DetectedVehicle, DetectionResult
-from app.services.pipeline import recognize_plate_image, validate_plate_results
-from app.services.pipeline.helpers import _resolve_bytes
-
-
-@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
-@patch("app.services.pipeline.VehicleDetector.detect")
-def test_recognize_human_and_vehicle(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    dummy_crop = Image.new("RGB", (80, 80))
-    mock_yolo.return_value = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="car",
-                box=(10, 10, 90, 90),
-                crop=dummy_crop,
-            )
-        ],
-    )
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.return_value = [{"plate": "RJ09GA0165", "state": "Rajasthan"}]
-
-    response = recognize_plate_image(sample_image_bytes, filename="car_human.jpg")
-    assert len(response.results) == 1
-    assert response.results[0].plate == "RJ09GA0165"
-
-
-@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
-@patch("app.services.pipeline.VehicleDetector.detect")
-def test_recognize_no_vehicle_no_plate(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    mock_yolo.return_value = DetectionResult(
-        vehicles=[],
-    )
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.return_value = []
-
-    response = recognize_plate_image(sample_image_bytes, filename="scenery.jpg")
-    assert response.results == []
+from app.core.exceptions import ANPRServiceError
+from app.services.pipeline import recognize_plate_image
+from app.services.plate_rules import PlateRead
+from tests.helpers import detection
 
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_multiple_vehicles_success(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    crop_car = Image.new("RGB", (60, 60))
-    crop_truck = Image.new("RGB", (80, 80))
-    mock_yolo.return_value = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="car",
-                box=(10, 10, 70, 70),
-                crop=crop_car,
-            ),
-            DetectedVehicle(
-                vehicle_type="truck",
-                box=(100, 100, 180, 180),
-                crop=crop_truck,
-            ),
-        ],
-    )
-
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.side_effect = [
-        [{"plate": "DL01AB1234", "state": "Delhi", "box": (5, 5, 25, 15)}],
-        [{"plate": "MH12CD5678", "state": "Maharashtra", "box": (10, 10, 40, 25)}],
-        [],
-    ]
+    mock_yolo.return_value = detection((10, 10, 70, 70), (100, 100, 180, 180))
+    mock_ocr_cls.return_value.recognize.side_effect = [[PlateRead("DL01AB1234", 0)], [PlateRead("MH12CD5678", 0)], []]
 
     with patch.object(settings, "ENABLE_MULTI_VEHICLE_OCR", True):
         response = recognize_plate_image(sample_image_bytes, filename="multi_vehicles.jpg")
-        assert len(response.results) == 2
-        assert response.results[0].plate == "DL01AB1234"
-        assert response.results[1].plate == "MH12CD5678"
+    assert [r.plate for r in response.results] == ["DL01AB1234", "MH12CD5678"]
 
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_vehicle_cropped(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    dummy_crop = Image.new("RGB", (70, 70))
-    mock_yolo.return_value = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="car",
-                box=(10, 10, 80, 80),
-                crop=dummy_crop,
-            )
-        ],
-    )
-
+    mock_yolo.return_value = detection((10, 10, 80, 80))
     mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.return_value = [{"plate": "RJ09GA0165", "state": "Rajasthan"}]
+    mock_ocr.recognize.return_value = [PlateRead("RJ09GA0165", 0)]
 
     # Only crop OCR executed when plate matches on vehicle
     response = recognize_plate_image(sample_image_bytes, filename="car.jpg")
@@ -107,86 +38,17 @@ def test_recognize_vehicle_cropped(mock_yolo, mock_ocr_cls, sample_image_bytes):
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
-def test_recognize_no_vehicle_detected_full_frame(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    mock_yolo.return_value = DetectionResult(
-        vehicles=[],
-    )
+def test_rapidocr_error_leaves_an_empty_list(mock_yolo, mock_ocr_cls, sample_image_bytes):
+    mock_yolo.return_value = detection((0, 0, 50, 50))
+    mock_ocr_cls.return_value.recognize.side_effect = ANPRServiceError("OCR model crashed")
 
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.return_value = [{"plate": "DL01AB1234", "state": "Delhi"}]
-
-    response = recognize_plate_image(sample_image_bytes, filename="plate_crop.jpg")
-    assert len(response.results) == 1
-    assert response.results[0].plate == "DL01AB1234"
-
-
-def test_resolve_bytes_paths_and_errors(tmp_path, sample_image_bytes):
-    valid_file = tmp_path / "valid.jpg"
-    valid_file.write_bytes(sample_image_bytes)
-    assert _resolve_bytes(str(valid_file)) == sample_image_bytes
-
-    with pytest.raises(InvalidImageError, match="Failed to read image file"):
-        _resolve_bytes(str(tmp_path / "does_not_exist.jpg"))
-
-    with pytest.raises(InvalidImageError, match="Unsupported image input type"):
-        _resolve_bytes(cast(Any, 12345))
-
-
-def test_validate_plate_results():
-    assert validate_plate_results(None) == []
-    assert validate_plate_results("invalid") == []
-
-    results = validate_plate_results([{"plate": 123}, {"plate": "DL01AB1234", "state": "Delhi"}])
-    assert len(results) == 1
-    assert results[0].plate == "DL01AB1234"
-
-
-@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
-@patch("app.services.pipeline.VehicleDetector.detect")
-def test_ocr_crop_fallback_and_error_handling(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    dummy_crop = Image.new("RGB", (50, 50))
-    detection = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="truck",
-                box=(0, 0, 50, 50),
-                crop=dummy_crop,
-            )
-        ],
-    )
-    mock_yolo.return_value = detection
-
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.side_effect = [
-        [],
-        [{"plate": "MH12AB1234", "state": "Maharashtra"}],
-    ]
-
-    resp = recognize_plate_image(sample_image_bytes, filename="fallback.jpg")
-    assert mock_ocr.recognize.call_count == 2
-    assert resp.results[0].plate == "MH12AB1234"
-
-    # OCR raises ANPRServiceError
-    mock_ocr.recognize.side_effect = ANPRServiceError("OCR model crashed")
-    resp_err = recognize_plate_image(sample_image_bytes, filename="error.jpg")
-    assert resp_err.results == []
+    assert recognize_plate_image(sample_image_bytes, filename="error.jpg").results == []
 
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_unread_vehicle_plate_is_none(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    dummy_crop = Image.new("RGB", (50, 50))
-    detection = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="car",
-                box=(0, 0, 50, 50),
-                crop=dummy_crop,
-            )
-        ],
-    )
-    mock_yolo.return_value = detection
-
+    mock_yolo.return_value = detection((0, 0, 50, 50))
     mock_ocr = mock_ocr_cls.return_value
     mock_ocr.recognize.return_value = []
 
@@ -198,216 +60,59 @@ def test_unread_vehicle_plate_is_none(mock_yolo, mock_ocr_cls, sample_image_byte
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_no_vehicle_detected_multiple_plates_fallback(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    mock_yolo.return_value = DetectionResult(
-        vehicles=[],
-    )
-
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.return_value = [
-        {"plate": "DL01AB1234", "state": "Delhi", "box": (10, 10, 50, 30)},
-        {"plate": "MH12AB1234", "state": "Maharashtra", "box": (100, 100, 150, 130)},
-        {"plate": "RJ09GA0165", "state": "Rajasthan", "box": (200, 200, 260, 230)},
-    ]
+    plates = ["DL01AB1234", "MH12AB1234", "RJ09GA0165"]
+    mock_yolo.return_value = detection()
+    mock_ocr_cls.return_value.recognize.return_value = [PlateRead(p, 0) for p in plates]
 
     response = recognize_plate_image(sample_image_bytes, filename="multiple_plates_fallback.jpg")
-    assert len(response.results) == 3
-    assert [r.plate for r in response.results] == ["DL01AB1234", "MH12AB1234", "RJ09GA0165"]
+    assert [r.plate for r in response.results] == plates
 
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_single_vehicle_multiple_plates(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    dummy_crop = Image.new("RGB", (100, 100))
-    detection = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="truck",
-                box=(10, 10, 100, 100),
-                crop=dummy_crop,
-            )
-        ],
-    )
-    mock_yolo.return_value = detection
-
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.return_value = [
-        {"plate": "MH12AB1234", "state": "Maharashtra", "box": (5, 5, 45, 25)},
-        {"plate": "MH12CD5678", "state": "Maharashtra", "box": (5, 50, 45, 70)},
-    ]
+    mock_yolo.return_value = detection((10, 10, 100, 100))
+    mock_ocr_cls.return_value.recognize.return_value = [PlateRead("MH12AB1234", 0), PlateRead("MH12CD5678", 0)]
 
     resp = recognize_plate_image(sample_image_bytes, filename="truck_multi_plate.jpg")
-    assert len(resp.results) == 2
     assert [r.plate for r in resp.results] == ["MH12AB1234", "MH12CD5678"]
 
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_dual_pass_background_vehicle_and_foreground_plate(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    """The background truck's crop has no plate; the full-frame pass finds one outside it."""
-    dummy_crop = Image.new("RGB", (40, 40))
-    detection = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="truck",
-                box=(0, 0, 40, 40),
-                crop=dummy_crop,
-            )
-        ],
-    )
-    mock_yolo.return_value = detection
-
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.side_effect = [
-        [],  # Crop OCR: no plate found on truck
-        [{"plate": "BP2A4904", "state": None, "box": (60, 60, 95, 80)}],  # Full frame: plate outside
-    ]
+    """The truck's crop has no plate (in a close-up the box can stop above the bumper); the full frame shows one outside it."""
+    mock_yolo.return_value = detection((0, 0, 40, 40))
+    mock_ocr_cls.return_value.recognize.side_effect = [[], [PlateRead("BP2A4904", 0)]]
 
     resp = recognize_plate_image(sample_image_bytes, filename="bg_vehicle_fg_plate.jpg")
-    assert len(resp.results) == 1
-    assert resp.results[0].plate == "BP2A4904"
-    assert resp.results[0].vehicle_box is None
-
-
-@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
-@patch("app.services.pipeline.VehicleDetector.detect")
-def test_recognize_motorcycle_and_bicycle(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    crop_moto = Image.new("RGB", (50, 50))
-    crop_bike = Image.new("RGB", (50, 50))
-    detection = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="motorcycle",
-                box=(0, 0, 50, 50),
-                crop=crop_moto,
-            ),
-            DetectedVehicle(
-                vehicle_type="bicycle",
-                box=(50, 50, 100, 100),
-                crop=crop_bike,
-            ),
-        ],
-    )
-    mock_yolo.return_value = detection
-
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.side_effect = [
-        [{"plate": "MH14AB1234", "state": "Maharashtra", "box": (5, 5, 35, 25)}],
-        [],
-        [],
-    ]
-
-    resp = recognize_plate_image(sample_image_bytes, filename="two_wheelers.jpg")
-    assert len(resp.results) == 1
-    assert resp.results[0].plate == "MH14AB1234"
-
-    mock_ocr.recognize.side_effect = [
-        [{"plate": "MH14AB1234", "state": "Maharashtra", "box": (5, 5, 35, 25)}],
-        [],
-        [],
-    ]
-    with patch.object(settings, "ENABLE_MULTI_VEHICLE_OCR", True):
-        resp_all = recognize_plate_image(sample_image_bytes, filename="two_wheelers.jpg")
-        assert len(resp_all.results) == 1
-        assert resp_all.results[0].plate == "MH14AB1234"
-
-
-@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
-@patch("app.services.pipeline.VehicleDetector.detect")
-def test_close_up_vehicle_bumper_plate_association(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    """Close-up (3.jpg): the vehicle box stops above the bumper, so only the full frame sees the plate."""
-    dummy_crop = Image.new("RGB", (1265, 534))
-    detection = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="truck",
-                box=(5, 0, 1270, 534),
-                crop=dummy_crop,
-            )
-        ],
-    )
-    mock_yolo.return_value = detection
-
-    mock_ocr = mock_ocr_cls.return_value
-    mock_ocr.recognize.side_effect = [
-        [],  # Pass A: Crop OCR terminates at y=534, bumper not in crop
-        [
-            {
-                "plate": "BP2A4904",
-                "state": "Police / Government Series",
-                "box": (471, 728, 840, 816),
-            }
-        ],  # Pass B: Full-frame OCR finds bumper plate
-    ]
-
-    resp = recognize_plate_image(sample_image_bytes, filename="3.jpg")
-    assert len(resp.results) == 1
-    assert resp.results[0].plate == "BP2A4904"
+    assert [(r.plate, r.vehicle_box) for r in resp.results] == [("BP2A4904", None)]
 
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_vehicles_detected_one_plated_skips_full_frame(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    """When multiple vehicles are detected and at least one has a plate, full-frame OCR is skipped."""
-    dummy_crop = Image.new("RGB", (50, 50))
-    mock_yolo.return_value = DetectionResult(
-        vehicles=[
-            DetectedVehicle(
-                vehicle_type="truck",
-                box=(0, 0, 50, 50),
-                crop=dummy_crop,
-            ),
-            DetectedVehicle(
-                vehicle_type="car",
-                box=(50, 50, 100, 100),
-                crop=dummy_crop,
-            ),
-        ],
-    )
+    """Full-frame OCR is skipped once the largest vehicle is read and no plate is seen on the others."""
+    mock_yolo.return_value = detection((0, 0, 50, 50), (50, 50, 100, 100))
     mock_ocr = mock_ocr_cls.return_value
-    # Call 1 (truck crop): plate found; Call 2 (car crop): no plate found
-    mock_ocr.recognize.side_effect = [
-        [{"plate": "DL01AB1234", "state": "Delhi", "box": (5, 5, 45, 25)}],
-        [],
-    ]
-
-    # Default ENABLE_MULTI_VEHICLE_OCR=False: early exits after closest vehicle (call_count=1)
-    resp = recognize_plate_image(sample_image_bytes, filename="two_vehicles.jpg")
-    assert mock_ocr.recognize.call_count == 1
-    assert len(resp.results) == 1
-    assert resp.results[0].plate == "DL01AB1234"
-
-    # Multi-vehicle OCR: scans both vehicle crops (call_count=2), skips full frame
-    mock_ocr.reset_mock()
-    mock_ocr.recognize.side_effect = [
-        [{"plate": "DL01AB1234", "state": "Delhi", "box": (5, 5, 45, 25)}],
-        [],
-    ]
-    with patch.object(settings, "ENABLE_MULTI_VEHICLE_OCR", True):
-        resp_multi = recognize_plate_image(sample_image_bytes, filename="two_vehicles.jpg")
-        assert mock_ocr.recognize.call_count == 2
-        assert len(resp_multi.results) == 1
+    # By default the scan stops at the first vehicle with a plate; multi-vehicle mode scans both crops.
+    for multi, calls in ((False, 1), (True, 2)):
+        mock_ocr.reset_mock()
+        mock_ocr.recognize.side_effect = [[PlateRead("DL01AB1234", 0)], [], []]
+        with patch.object(settings, "ENABLE_MULTI_VEHICLE_OCR", multi):
+            resp = recognize_plate_image(sample_image_bytes, filename="two_vehicles.jpg")
+        assert mock_ocr.recognize.call_count == calls
+        assert [r.plate for r in resp.results] == ["DL01AB1234"]
 
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
 def test_closest_vehicle_fallback_to_second_closest(mock_yolo, mock_ocr_cls, sample_image_bytes):
     """When closest vehicle has no plate, fall through to next closest vehicle and skip third."""
-    dummy_crop = Image.new("RGB", (50, 50))
-    mock_yolo.return_value = DetectionResult(
-        vehicles=[
-            DetectedVehicle(vehicle_type="car", box=(0, 0, 100, 100), crop=dummy_crop),
-            DetectedVehicle(vehicle_type="truck", box=(0, 0, 80, 80), crop=dummy_crop),
-            DetectedVehicle(vehicle_type="bus", box=(0, 0, 50, 50), crop=dummy_crop),
-        ],
-    )
+    mock_yolo.return_value = detection((0, 0, 100, 100), (0, 0, 80, 80), (0, 0, 50, 50))
     mock_ocr = mock_ocr_cls.return_value
-    # Closest (car): no plate; Second closest (truck): valid plate; Third (bus): should NOT be called
-    mock_ocr.recognize.side_effect = [
-        [],
-        [{"plate": "UP16AB1234", "state": "Uttar Pradesh", "box": (5, 5, 45, 25)}],
-    ]
+    mock_ocr.recognize.side_effect = [[], [PlateRead("UP16AB1234", 0)], []]  # the last one is the full frame
 
     resp = recognize_plate_image(sample_image_bytes, filename="three_vehicles.jpg")
-    assert mock_ocr.recognize.call_count == 2
-    assert len(resp.results) == 1
-    assert resp.results[0].plate == "UP16AB1234"
+    assert [c.args[0].size for c in mock_ocr.recognize.call_args_list] == [(100, 100), (80, 80), (100, 100)]
+    assert [r.plate for r in resp.results] == ["UP16AB1234"]

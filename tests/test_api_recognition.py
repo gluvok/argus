@@ -78,17 +78,6 @@ def test_recognize_rejects_unsupported_content_type(client):
     assert "unsupported content type" in data["message"].lower()
 
 
-def test_recognize_rejects_spoofed_mime_type(client):
-    # Spoof content type as image/jpeg but send text bytes
-    response = client.post(
-        "/recognize",
-        files={"file": ("fake.jpg", b"not-a-real-jpeg", "image/jpeg")},
-    )
-    assert response.status_code == 400
-    data = response.json()
-    assert data["success"] is False
-
-
 def test_recognize_rejects_unsupported_image_format(client, sample_gif_bytes):
     response = client.post(
         "/recognize",

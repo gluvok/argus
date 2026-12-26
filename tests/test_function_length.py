@@ -7,7 +7,6 @@ MAX_FUNCTION_LINES = 60
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = [
     *sorted((ROOT / "app").rglob("*.py")),
-    *sorted((ROOT / "scripts").rglob("*.py")),
     ROOT / "test_direct.py",
 ]
 

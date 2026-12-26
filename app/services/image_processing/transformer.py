@@ -2,14 +2,20 @@
 
 import io
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
+from app.core import constants
 from app.core.exceptions import InvalidImageError
 from app.services.image_processing.constants import (
     ALLOWED_IMAGE_FORMATS,
     ALLOWED_IMAGE_MIME_TYPES,
 )
-from app.services.image_processing.loader import oriented_rgb
+
+
+def _oriented_rgb(img: Image.Image) -> Image.Image:
+    """Fully decode an opened image, apply its EXIF orientation, and return it as RGB."""
+    ImageOps.exif_transpose(img, in_place=True)
+    return img if img.mode == "RGB" else img.convert("RGB")
 
 
 def decode_image(image_bytes: bytes, content_type: str | None = None) -> Image.Image:
@@ -26,11 +32,13 @@ def decode_image(image_bytes: bytes, content_type: str | None = None) -> Image.I
 
     try:
         with io.BytesIO(image_bytes) as buf, Image.open(buf) as img:
-            fmt = img.format
-            if not fmt or fmt.upper() not in ALLOWED_IMAGE_FORMATS:
+            if img.format not in ALLOWED_IMAGE_FORMATS:
                 allowed = ", ".join(sorted(ALLOWED_IMAGE_FORMATS))
-                raise InvalidImageError(f"Unsupported image format '{fmt}'. Allowed formats: {allowed}.")
-            return oriented_rgb(img)
+                raise InvalidImageError(f"Unsupported image format '{img.format}'. Allowed formats: {allowed}.")
+            if img.width * img.height > constants.MAX_IMAGE_PIXELS:
+                limit = constants.MAX_IMAGE_PIXELS / 1_000_000
+                raise InvalidImageError(f"Image is too large: {img.width} x {img.height}, the limit is {limit:g} megapixels.")
+            return _oriented_rgb(img)
     except Image.DecompressionBombError as exc:
         raise InvalidImageError(f"Image dimensions exceed permitted budget: {exc}") from exc
     except InvalidImageError:
