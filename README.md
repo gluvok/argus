@@ -42,7 +42,7 @@ Optional `.env` in the working directory (see `.env.example`):
 
 | Variable | Default | Effect |
 |---|---|---|
-| `ENABLE_MULTI_VEHICLE_OCR` | `false` | `true` returns plates from every vehicle in the frame instead of stopping at the first vehicle with a match |
+| `ENABLE_MULTI_VEHICLE_OCR` | `false` | `true` returns plates from every vehicle in the frame instead of stopping at the first vehicle with a match. Slower: further tiers run while a vehicle with a visible plate is still unread |
 
 Thresholds are code constants in `app/core/constants.py`. Set host and port on the `fastapi` command line.
 
@@ -93,7 +93,7 @@ Errors use one JSON shape: `success`, `status_code`, `message`, `error_type`, `d
 
 | Status | `error_type` | Cause |
 |---|---|---|
-| 400 | `InvalidImageError` | wrong content type, empty file, unsupported or corrupt image |
+| 400 | `InvalidImageError` | wrong content type, empty file, unsupported or corrupt image, more than 25 megapixels or 30 MB |
 | 422 | `RequestValidationError` | missing `file` field |
 | 500 | `InternalServerError` / `ContractViolation` | engine or internal failure |
 
@@ -158,7 +158,7 @@ Full details are in [docs/argus-spec.md §6](docs/argus-spec.md#6-edge-deploymen
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR failed` | Fast-ALPR models failed to download at startup. The container downloads them on every start; running from source, only on the first | Restore the internet connection and restart |
+| `/recognize` is slow (RapidOCR latency) and the log shows `Fast-ALPR failed` | Fast-ALPR models failed to download at the first start. Later starts use the downloaded files (on the Pi, in the Podman volume `argus-models`) | Restore the internet connection. Argus tries again about once a minute, when a request comes in, and replaces a file whose download was cut off |
 | `matches_format: false` on a clear plate | Plate format not supported (e.g. BH-series) or misread; `plate` holds the raw text | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
 | `200` with `results: []` on a clear plate | The plate detector found no plate, or the text was filtered as a decal | Check the `[pipeline] Tier N` log lines; adjust `app/services/plate_rules/` |
 | Requests queue up under load | Only 4 inferences run at once (`MAX_CONCURRENT_INFERENCES`) | Send one request per camera trigger; set a client timeout |

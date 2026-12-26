@@ -1,6 +1,7 @@
 """Execute Fast-ALPR on full frames and vehicle crops with Indian plate validation."""
 
 import re
+from dataclasses import replace
 from typing import Any
 
 import cv2
@@ -51,14 +52,16 @@ def run_fast_alpr(img: Image.Image | np.ndarray, detections: Detections | None =
     """Run Fast-ALPR on an RGB image/crop and return the valid Indian plates, least doubtful first."""
     scored: list[tuple[PlateRead, float]] = []
     try:
-        img_bgr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+        img_bgr = cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
         alpr = get_fast_alpr_engine()
         found = alpr.detector.predict(img_bgr) or []
         if detections is not None:
             detections[id(img)] = found
         for det in found:
-            if read := scored_read(alpr.ocr.predict(compute_padded_crop(img_bgr, det.bounding_box))):
-                scored.append(read)
+            box = det.bounding_box
+            if scored_text := scored_read(alpr.ocr.predict(compute_padded_crop(img_bgr, box))):
+                read, conf = scored_text
+                scored.append((replace(read, box=box.xyxy), conf))
     except Exception as exc:  # onnxruntime errors derive from Exception directly
         raise ANPRServiceError(f"Fast-ALPR engine failed: {exc}") from exc
     return _distinct_reads(scored)

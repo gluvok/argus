@@ -1,6 +1,6 @@
 """Positional character substitution over every legal layout of a standard Indian plate."""
 
-from app.services.plate_rules import char_maps as cm
+from app.services.plate_rules.char_maps import CHAR_TO_DIGIT, SERIES_LETTERS
 
 # (district digits, series letters, number digits), most common first: that order breaks ties between equal reads.
 _LAYOUTS: tuple[tuple[int, int, int], ...] = (
@@ -16,8 +16,8 @@ def normalize_layouts(cand: str, state: str) -> list[str]:
         if 2 + d_len + s_len + n_len != len(cand):
             continue
         end = 2 + d_len + s_len
-        district = cm.apply_char_map(cand[2 : 2 + d_len], cm.CHAR_TO_DIGIT)
-        series = cm.apply_char_map(cand[2 + d_len : end], cm.SERIES_LETTERS)
-        number = cm.apply_char_map(cand[end:], cm.CHAR_TO_DIGIT)
+        district = cand[2 : 2 + d_len].translate(CHAR_TO_DIGIT)
+        series = cand[2 + d_len : end].translate(SERIES_LETTERS)
+        number = cand[end:].translate(CHAR_TO_DIGIT)
         res.append(state + district + series + number)
     return res

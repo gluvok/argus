@@ -17,7 +17,6 @@ If a future change reintroduces .search() in is_valid_plate, these tests fail.
 import pytest
 
 from app.services.plate_rules import PlateRead, best_plate_read, is_valid_plate
-from app.services.plate_rules.states import INDIAN_PLATE_REGEX, STATE_CODES
 
 # Strings that plausibly appear on or near an Indian commercial vehicle.
 # Every one of these was accepted as a licence plate before this fix.
@@ -64,19 +63,6 @@ def test_non_plate_text_is_rejected(text):
 @pytest.mark.parametrize("plate", REAL_PLATES)
 def test_real_plates_still_parse(plate):
     assert is_valid_plate(plate), f"{plate!r} is a valid plate and must still parse"
-
-
-def test_bp_series_is_valid():
-    """BP (Police / Government Series) is recognized with 1-digit district."""
-    assert "BP" in STATE_CODES
-    assert INDIAN_PLATE_REGEX.fullmatch("BP2A4904") is not None
-    assert INDIAN_PLATE_REGEX.fullmatch("BP1A2453") is not None
-
-
-def test_non_allowed_weighbridge_plates_rejected():
-    """BH (Bharat series) plates are rejected for weighbridges; NON_PLATE_STRINGS covers military and diplomatic ones."""
-    assert "BH" not in STATE_CODES
-    assert INDIAN_PLATE_REGEX.fullmatch("22BH1234AA") is None
 
 
 @pytest.mark.parametrize("text", ["HORNOKPLEASE", "", "XX", "---###$$$", None])

@@ -4,13 +4,14 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from open_image_models import BoundingBox as PlateBox
 from PIL import Image
 
 from app.core.exceptions import ANPRServiceError
 from app.schemas import PlateResult
 from app.services.ocr.fast_alpr.plate_box import (
     crop_plate,
-    find_plate_box,
+    find_plate_boxes,
     read_plate_text,
 )
 from app.services.ocr.strategies import PlateBoxEngine
@@ -18,16 +19,19 @@ from app.services.pipeline import recognize_plate_image
 from tests.helpers import detection
 
 ENGINE = "app.services.ocr.fast_alpr.plate_box.get_fast_alpr_engine"
+PLATE_BOX = "app.services.ocr.strategies.plate_box"
 BLANK = Image.new("RGB", (60, 50))
+
+
+def _found(*boxes):
+    """What the plate detector returns for the given (x1, y1, x2, y2, confidence) boxes."""
+    return [SimpleNamespace(bounding_box=PlateBox(a, b, c, d), confidence=conf) for a, b, c, d, conf in boxes]
 
 
 def _alpr(text, boxes=((10, 10, 50, 30, 0.9),)):
     """A Fast-ALPR stand-in that finds the given (x1, y1, x2, y2, confidence) boxes and reads the same text in each."""
-    found = [
-        SimpleNamespace(bounding_box=SimpleNamespace(x1=a, y1=b, x2=c, y2=d), confidence=conf) for a, b, c, d, conf in boxes
-    ]
     return SimpleNamespace(
-        detector=SimpleNamespace(predict=lambda _: found),
+        detector=SimpleNamespace(predict=lambda _: _found(*boxes)),
         ocr=SimpleNamespace(predict=lambda _: SimpleNamespace(text=text, confidence=[0.9])),
     )
 
@@ -44,15 +48,14 @@ def _recognize(image_bytes, vehicles=()):
         return recognize_plate_image(image_bytes)
 
 
-def test_plate_box_is_the_most_certain_one():
+def test_plate_boxes_start_with_the_most_certain_one():
     with patch(ENGINE, return_value=_alpr("", ((0, 0, 30, 10, 0.3), (100, 60, 140, 80, 0.9)))):
-        box = find_plate_box(BLANK)
-    assert box is not None and box.x1 == 100
+        assert [box.x1 for box in find_plate_boxes(BLANK)] == [100, 0]
 
 
-def test_plate_box_is_none_without_a_plate():
+def test_plate_boxes_are_empty_without_a_plate():
     with patch(ENGINE, return_value=_alpr("", ())):
-        assert find_plate_box(BLANK) is None
+        assert find_plate_boxes(BLANK) == []
 
 
 def test_rapidocr_gets_the_enlarged_plate_in_its_true_colours():
@@ -107,7 +110,7 @@ def test_engine_failure_leaves_an_empty_list(sample_image_bytes):
         resp = _recognize(sample_image_bytes)
         assert (resp.results, resp.human_count) == ([], 1)
         with pytest.raises(ANPRServiceError):
-            find_plate_box(BLANK)
+            find_plate_boxes(BLANK)
 
 
 def test_plate_box_tiers_reuse_what_the_first_two_tiers_detected(sample_image_bytes):
@@ -127,3 +130,24 @@ def test_plate_box_tiers_reuse_what_the_first_two_tiers_detected(sample_image_by
 
 def test_matched_plates_say_so_in_the_api():
     assert PlateResult(plate="KL38F5008").model_dump()["matches_format"] is True
+
+
+def test_plate_box_tier_reads_the_vehicles_own_plate_not_a_more_certain_one_on_the_car_in_front():
+    truck, car = (0, 0, 600, 500), (400, 300, 700, 520)
+    vehicles = detection(truck, car).vehicles
+    engine = PlateBoxEngine({id(vehicles[0].crop): _found((100, 440, 190, 460, 0.4), (500, 440, 570, 460, 0.9)), id(vehicles[1].crop): []})
+    with patch("app.services.ocr.strategies.rapidocr.PlateRecognizer.recognize", return_value=[]) as recognize:
+        engine.scan_crops(vehicles)
+    assert recognize.call_count == 1
+    with patch(ENGINE, return_value=_alpr("HPSX4000")), patch(f"{PLATE_BOX}.read_plate_text", return_value="HPSX4000") as read:
+        assert [(r.plate, r.vehicle_box) for r in engine.read_unmatched()] == [("HPSX4000", truck)]
+    assert read.call_args.args[1].x1 == 100
+
+
+def test_unreadable_plate_box_does_not_hide_the_next_one():
+    vehicles = detection((0, 0, 100, 100), (200, 0, 260, 60)).vehicles
+    engine = PlateBoxEngine({id(v.crop): _found((10, 10, 50, 30, 0.9)) for v in vehicles})
+    with patch("app.services.ocr.strategies.rapidocr.PlateRecognizer.recognize", return_value=[]):
+        engine.scan_crops(vehicles)
+    with patch(f"{PLATE_BOX}.read_plate_text", side_effect=[ANPRServiceError("onnx"), "HPSX4000"]):
+        assert [(r.plate, r.vehicle_box) for r in engine.read_unmatched()] == [("HPSX4000", (200, 0, 260, 60))]

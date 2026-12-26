@@ -1,6 +1,6 @@
 
 from app.core import constants
-from app.core.config import settings
+from app.core.config import Settings
 from app.core.exceptions import (
     ANPRServiceError,
     InvalidImageError,
@@ -8,7 +8,7 @@ from app.core.exceptions import (
 
 
 def test_settings_default_values():
-    assert settings.ENABLE_MULTI_VEHICLE_OCR is False
+    assert Settings.model_fields["ENABLE_MULTI_VEHICLE_OCR"].default is False
 
 
 def test_constants_default_values():

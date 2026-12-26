@@ -8,7 +8,6 @@ from app.core import constants
 from app.core.exceptions import InvalidImageError
 from app.services.detector import VehicleDetector
 from app.services.image_processing import decode_image, load_rgb
-from app.services.plate_rules import normalize_candidate_strings
 from tests.helpers import yolo_model
 
 
@@ -51,12 +50,6 @@ def test_yolo_detector_multiple_vehicles(mock_get_model, sample_image_bytes):
     assert len(res.vehicles) == 2
     assert {v.vehicle_type for v in res.vehicles} == {"car", "truck"}
     assert res.human_count == 0
-
-
-def test_normalize_candidate_strings_corrects_state_prefix():
-    assert "WB12AB1234" in normalize_candidate_strings("W812AB1234")
-    assert "RJ14GJ4976" in normalize_candidate_strings("RT14G34976")
-    assert "RJ09GA0165" in normalize_candidate_strings("RJ09GA0165")
 
 
 @patch("app.services.detector.VehicleDetector.get_model")

@@ -5,6 +5,7 @@ VEHICLE_CLASS_NAMES: dict[int, str] = {
     2: "car",
     3: "motorcycle",
     5: "bus",
+    6: "truck",  # COCO's "train": YOLO takes some long or box-shaped trucks for one
     7: "truck",
 }
 

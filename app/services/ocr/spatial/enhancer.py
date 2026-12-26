@@ -1,6 +1,7 @@
 """CLAHE contrast enhancement and resolution upscaling for low-contrast images."""
 
 from collections.abc import Callable
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -12,7 +13,7 @@ from app.services.plate_rules import PlateRead
 
 def enhance_contrast(img: Image.Image) -> Image.Image:
     """Enhance image contrast and resolution using CLAHE, Black-Hat, unsharp mask, and bicubic upscaling."""
-    np_img = np.array(img)
+    np_img = np.asarray(img)
     h, w = np_img.shape[:2]
 
     if min(w, h) < 300:
@@ -41,7 +42,9 @@ def retry_contrast(
 ) -> list[PlateRead]:
     """Repeat the extraction on a contrast-enhanced image; empty if that fails or finds no plate."""
     try:
-        return extract(enhance_contrast(img))
+        enhanced = enhance_contrast(img)
+        scale = img.width / enhanced.width
+        return [replace(r, box=r.box and tuple(round(v * scale) for v in r.box)) for r in extract(enhanced)]
     except Exception as exc:  # noqa: BLE001  OpenVINO errors derive from Exception; the first read must survive them
         logger.warning(f"Contrast retry failed: {exc}")
         return []

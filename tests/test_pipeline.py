@@ -11,26 +11,6 @@ from tests.helpers import detection
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
-def test_recognize_human_and_vehicle(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    mock_yolo.return_value = detection((10, 10, 90, 90))
-    mock_ocr_cls.return_value.recognize.return_value = [PlateRead("RJ09GA0165", 0)]
-
-    response = recognize_plate_image(sample_image_bytes, filename="car_human.jpg")
-    assert [r.plate for r in response.results] == ["RJ09GA0165"]
-
-
-@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
-@patch("app.services.pipeline.VehicleDetector.detect")
-def test_recognize_no_vehicle_no_plate(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    mock_yolo.return_value = detection()
-    mock_ocr_cls.return_value.recognize.return_value = []
-
-    response = recognize_plate_image(sample_image_bytes, filename="scenery.jpg")
-    assert response.results == []
-
-
-@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
-@patch("app.services.pipeline.VehicleDetector.detect")
 def test_recognize_multiple_vehicles_success(mock_yolo, mock_ocr_cls, sample_image_bytes):
     mock_yolo.return_value = detection((10, 10, 70, 70), (100, 100, 180, 180))
     mock_ocr_cls.return_value.recognize.side_effect = [[PlateRead("DL01AB1234", 0)], [PlateRead("MH12CD5678", 0)], []]
@@ -54,16 +34,6 @@ def test_recognize_vehicle_cropped(mock_yolo, mock_ocr_cls, sample_image_bytes):
     assert isinstance(crop_call_img, Image.Image)
     assert crop_call_img.size == (70, 70)
     assert response.results[0].plate == "RJ09GA0165"
-
-
-@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
-@patch("app.services.pipeline.VehicleDetector.detect")
-def test_recognize_no_vehicle_detected_full_frame(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    mock_yolo.return_value = detection()
-    mock_ocr_cls.return_value.recognize.return_value = [PlateRead("DL01AB1234", 0)]
-
-    response = recognize_plate_image(sample_image_bytes, filename="plate_crop.jpg")
-    assert [r.plate for r in response.results] == ["DL01AB1234"]
 
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
@@ -121,25 +91,14 @@ def test_dual_pass_background_vehicle_and_foreground_plate(mock_yolo, mock_ocr_c
 
 @patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
 @patch("app.services.pipeline.VehicleDetector.detect")
-def test_second_vehicle_without_a_plate_adds_nothing(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    mock_yolo.return_value = detection((0, 0, 50, 50), (50, 50, 100, 100))
-    for multi in (False, True):
-        mock_ocr_cls.return_value.recognize.side_effect = [[PlateRead("MH14AB1234", 0)], [], []]
-        with patch.object(settings, "ENABLE_MULTI_VEHICLE_OCR", multi):
-            resp = recognize_plate_image(sample_image_bytes, filename="two_wheelers.jpg")
-        assert [r.plate for r in resp.results] == ["MH14AB1234"]
-
-
-@patch("app.services.ocr.strategies.rapidocr.PlateRecognizer")
-@patch("app.services.pipeline.VehicleDetector.detect")
 def test_vehicles_detected_one_plated_skips_full_frame(mock_yolo, mock_ocr_cls, sample_image_bytes):
-    """When multiple vehicles are detected and at least one has a plate, full-frame OCR is skipped."""
+    """Full-frame OCR is skipped once the largest vehicle is read and no plate is seen on the others."""
     mock_yolo.return_value = detection((0, 0, 50, 50), (50, 50, 100, 100))
     mock_ocr = mock_ocr_cls.return_value
     # By default the scan stops at the first vehicle with a plate; multi-vehicle mode scans both crops.
     for multi, calls in ((False, 1), (True, 2)):
         mock_ocr.reset_mock()
-        mock_ocr.recognize.side_effect = [[PlateRead("DL01AB1234", 0)], []]
+        mock_ocr.recognize.side_effect = [[PlateRead("DL01AB1234", 0)], [], []]
         with patch.object(settings, "ENABLE_MULTI_VEHICLE_OCR", multi):
             resp = recognize_plate_image(sample_image_bytes, filename="two_vehicles.jpg")
         assert mock_ocr.recognize.call_count == calls

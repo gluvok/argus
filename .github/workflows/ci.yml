@@ -7,6 +7,10 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# One run at a time on main: side by side, an older commit could finish last and become the latest image.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+
 jobs:
   validate:
     name: Lint, Type Check & Test

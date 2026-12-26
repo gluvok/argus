@@ -37,8 +37,8 @@ PLATE = ("RJ09GA0165", 0)
     ],
 )
 def test_cascade_runs_only_the_tiers_it_needs(sample_image_bytes, tiers, vehicles, result, used):
-    response, ran = run_cascade(tiers, sample_image_bytes, vehicles=vehicles)
-    assert ([(r.plate, r.vehicle_box) for r in response.results], ran) == (result, used)
+    response, scanned = run_cascade(tiers, sample_image_bytes, vehicles=vehicles)
+    assert ([(r.plate, r.vehicle_box) for r in response.results], [tier for tier, _ in scanned]) == (result, used)
     assert response.execution_time_ms > 0
 
 
@@ -96,7 +96,7 @@ def test_cascade_stage_logging(sample_image_bytes, logs):
     for line in (
         "[pipeline] Starting ANPR for 'image.jpg'",
         "[pipeline] Stage 1: Detected 1 vehicle(s)",
-        "[pipeline] Tier 1: Fast-ALPR on 1 vehicle crop(s)",
+        "[pipeline] Tier 1: Fast-ALPR on the vehicle crops",
         "[pipeline] Tier 1 matched 1 plate(s): ['RJ09GA0165']",
         "[pipeline] Finished ANPR for 'image.jpg': 1 plate(s) found",
     ):
@@ -132,3 +132,15 @@ def test_fast_alpr_blank_frame_no_coreml_error():
     assert plates == []
 
 
+def test_fast_alpr_reads_say_where_the_plate_is():
+    from open_image_models import BoundingBox
+
+    from app.services.ocr.fast_alpr.runner import run_fast_alpr
+
+    found = MagicMock(bounding_box=BoundingBox(20, 30, 60, 40))
+    engine = MagicMock()
+    engine.detector.predict.return_value = [found]
+    engine.ocr.predict.return_value = MagicMock(text="RJ09GA0165", confidence=[0.99] * 10)
+    with patch("app.services.ocr.fast_alpr.runner.get_fast_alpr_engine", return_value=engine):
+        reads = run_fast_alpr(np.zeros((100, 100, 3), dtype=np.uint8))
+    assert [(r.plate, r.box) for r in reads] == [("RJ09GA0165", (20, 30, 60, 40))]

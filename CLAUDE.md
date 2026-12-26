@@ -44,7 +44,7 @@ app/services/ocr/          Stage 2: strategies/ (FastALPROCREngine, RapidOCREngi
 app/services/pipeline/     orchestrator.py = the 6-tier cascade + response building; merge.py combines tiers per vehicle
 app/services/plate_rules/  Indian plate normalisation + validation (expander, normalizers, resolver, states, filters)
 app/services/warmup.py     warm_up_models(): runs every model once at startup
-Dockerfile, .dockerignore  production image (Fast-ALPR models download at container start)
+Dockerfile, .dockerignore  production image (Fast-ALPR models download at the first container start)
 deploy/argus.container     Podman Quadlet unit for the Pi
 ```
 
@@ -62,13 +62,13 @@ Cascade (`app/services/pipeline/orchestrator.py`), each tier runs only if no ear
 
 If no tier gives a valid plate, the text on the detected plate box is returned as read with `matches_format = false` (`PlateBoxEngine.read_unmatched`).
 
-Crop scans stop at the first vehicle that yields a plate unless `ENABLE_MULTI_VEHICLE_OCR=true`.
+Crop scans stop at the first vehicle that yields a plate. With `ENABLE_MULTI_VEHICLE_OCR=true` they scan every vehicle, and the cascade goes on until each one has a clean read, except vehicles other than the largest on which the Fast-ALPR detector saw no plate of their own (`_plateless` in `orchestrator.py`); vehicles that have one are not scanned again, and later tiers don't change their plate (`CascadeReads.settled`). A plate read only on the full frame is returned only if no vehicle has a read. A plate found in a crop goes to the smallest detected vehicle it lies on (`owner_box` in `strategies/common.py`), because a truck's crop also shows the car in front of it. For the same reason a vehicle box inside a larger one is kept: only boxes with IoU > 0.4 count as the same vehicle (`detector/parser.py`).
 
 ## Conventions & invariants
 
-- **Model singletons are lazy, double-checked-locked class/module globals** (`VehicleDetector._model`, `_alpr_instance`, `_rapidocr_instance`). YOLO and RapidOCR inference also run under a `threading.Lock`; Fast-ALPR inference is unlocked. Concurrency is bounded only by the semaphore — don't remove it.
+- **Model singletons are lazy, double-checked-locked class/module globals** (`VehicleDetector._model`, `_alpr_instance`, `_rapidocr_instance`). YOLO and RapidOCR inference also run under a `threading.Lock`; Fast-ALPR inference is unlocked. Its models are downloaded on first use: after a failed load, one request a minute tries again and the others go on without it (`fast_alpr/engine.py`). A model file that doesn't load is deleted, so that the next try downloads it again; on the Pi they are kept in the volume `argus-models`. Concurrency is bounded only by the semaphore — don't remove it.
 - **Patch points for tests:** patch methods on the classes (`app.services.pipeline.VehicleDetector.detect`, `FastALPROCREngine.scan_crops` / `scan_full_frame`), `PlateRecognizer` where the RapidOCR strategy looks it up (`app.services.ocr.strategies.rapidocr.PlateRecognizer`), and `get_rapidocr_engine` at `app.services.ocr.recognizer`. `VehicleDetector.get_model` goes through `app.services.detector.YOLO`.
-- **Errors:** raise `InvalidImageError` (400) / `ANPRServiceError` (500) from services; use `require`/`ensure` for invariants (→ 500 `ContractViolation`). All tiers log engine errors and fall through to the next tier (Fast-ALPR: `run_fast_alpr` and `plate_box.py` wrap engine errors in `ANPRServiceError`, which the orchestrator's `_or_empty` catches; RapidOCR: in its strategy), so the response still carries `human_count`; a broken Fast-ALPR shows up as `ERROR` log lines and slower RapidOCR-only reads, not a 500.
+- **Errors:** raise `InvalidImageError` (400) / `ANPRServiceError` (500) from services; use `require`/`ensure` for invariants (→ 500 `ContractViolation`). All tiers log engine errors and fall through to the next tier (Fast-ALPR: `run_fast_alpr` and `plate_box.py` wrap engine errors in `ANPRServiceError`, which `or_empty` in `strategies/common.py` catches per crop; RapidOCR: in its strategy), so the response still carries `human_count`; a broken Fast-ALPR shows up as `ERROR` log lines and slower RapidOCR-only reads, not a 500.
 - **Warm-up failures are non-fatal** (`app/core/lifespan.py`): the server starts and `/health` still says `healthy` even if a model failed to load. `/health` is static.
 - **Doubt** (`plate_rules/resolver.py`): how far a plate is from the OCR text (2 per changed character, +1 for unusual layouts such as a 2–3 digit number, +1 for text either engine scored below 0.80, or for Fast-ALPR an N in the series or the state `NL`; being unsure never pushes a read past `MAX_DOUBT`). Reads above `MAX_DOUBT` are dropped. `PlateResult.doubt` is `exclude=True`: internal, not in the API.
 - **Trade certificate (TC) plates** match `TRADE_PLATE_REGEX` and are returned as read; never run the positional letter/digit maps on them.
@@ -83,7 +83,7 @@ Crop scans stop at the first vehicle that yields a plate unless `ENABLE_MULTI_VE
 ## Testing
 
 - `tests/test_*.py`, fixtures in `tests/conftest.py` (`client` = `TestClient(app)`, synthetic JPEG/PNG bytes; forces `ENABLE_MULTI_VEHICLE_OCR=False` per test).
-- Real-image fixtures: tracked `tests/images/1.jpg` … `46.jpg`; higher numbers are local-only, with labels in the `*_labels.csv` beside them. `test_direct.py` renumbers the folder to 1..N: after deleting a photo that breaks those labels, so run it on a copy.
+- Real-image fixtures: tracked `tests/images/1.jpg` … `46.jpg`; higher numbers are local-only, with labels in the `*_labels.csv` beside them.
 - `tests/test_deploy.py` guards that the Quadlet unit publishes on loopback only and tracks the GHCR image.
 - Coverage source is `app` (`uv run pytest --cov`).
 

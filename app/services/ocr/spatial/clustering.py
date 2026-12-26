@@ -1,6 +1,6 @@
 """2D token line clustering and bounding box computation."""
 
-from app.schemas import OCRToken
+from app.schemas import Box, OCRToken
 
 
 def is_same_horizontal_line(t1: OCRToken, t2: OCRToken) -> bool:
@@ -10,9 +10,9 @@ def is_same_horizontal_line(t1: OCRToken, t2: OCRToken) -> bool:
 
 
 def cluster_horizontal_lines(tokens: list[OCRToken]) -> list[list[OCRToken]]:
-    """Group tokens into text lines, top to bottom, each ordered left to right."""
+    """Group tokens (sorted top to bottom) into text lines, top to bottom, each ordered left to right."""
     lines: list[list[OCRToken]] = []
-    for tok in sorted(tokens, key=lambda t: t.cy):
+    for tok in tokens:
         line = next((ln for ln in lines if is_same_horizontal_line(ln[0], tok)), None)
         if line is None:
             lines.append([tok])
@@ -23,7 +23,7 @@ def cluster_horizontal_lines(tokens: list[OCRToken]) -> list[list[OCRToken]]:
     return lines
 
 
-def compute_token_bounds(tokens: list[OCRToken]) -> tuple[int, int, int, int]:
+def compute_token_bounds(tokens: list[OCRToken]) -> Box:
     """Compute the enclosing (x1, y1, x2, y2) bounding box across a set of tokens."""
     x1s, y1s, x2s, y2s = zip(*(t.box for t in tokens), strict=True)
     return min(x1s), min(y1s), max(x2s), max(y2s)

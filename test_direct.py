@@ -26,37 +26,12 @@ def natural_key(filename: str) -> int:
     return int(digits[0]) if digits else 999999
 
 
-def serialize_images(directory: str = TESTS_DIR) -> list[str]:
-    """Ensure images in directory are consecutively numbered 1.jpg .. N.jpg."""
+def list_images(directory: str) -> list[str]:
+    """Return the paths of the images in a directory, in numeric order."""
     if not os.path.exists(directory):
         return []
-    valid_exts = (".jpg", ".jpeg", ".png")
-    filenames = sorted(
-        [f for f in os.listdir(directory) if f.lower().endswith(valid_exts)],
-        key=natural_key,
-    )
-    if not filenames:
-        return []
-
-    expected = [f"{i}.jpg" for i in range(1, len(filenames) + 1)]
-    if filenames == expected:
-        return [os.path.join(directory, f) for f in filenames]
-
-    print(f"Serializing {len(filenames)} images in '{directory}'...")
-    staged: list[tuple[str, str]] = []
-    for i, fname in enumerate(filenames, start=1):
-        src = os.path.join(directory, fname)
-        temp_name = os.path.join(directory, f"_staging_ser_{i}.tmp")
-        os.rename(src, temp_name)
-        staged.append((temp_name, os.path.join(directory, f"{i}.jpg")))
-
-    final_paths: list[str] = []
-    for temp_path, target_path in staged:
-        os.rename(temp_path, target_path)
-        final_paths.append(target_path)
-
-    print(f"Serialized {len(final_paths)} images (1.jpg to {len(final_paths)}.jpg).\n")
-    return final_paths
+    names = [f for f in os.listdir(directory) if f.lower().endswith((".jpg", ".jpeg", ".png"))]
+    return [os.path.join(directory, f) for f in sorted(names, key=natural_key)]
 
 
 def _build_summary_markdown(stats: dict[str, Any], rows: list[dict[str, Any]]) -> str:
@@ -131,8 +106,8 @@ def generate_report(records: list[dict[str, Any]], total_wall: float) -> None:
 
 
 def test_models() -> None:
-    """Preload models, serialize test images, run ANPR pipeline, and generate benchmark performance report."""
-    image_paths = serialize_images(TESTS_DIR)
+    """Preload models, run ANPR pipeline on the test images, and generate benchmark performance report."""
+    image_paths = list_images(TESTS_DIR)
     if not image_paths:
         print(f"No test images found in '{TESTS_DIR}'.")
         return

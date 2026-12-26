@@ -41,7 +41,7 @@ def sample_gif_bytes():
     return buf.getvalue()
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def client():
     """Provides a TestClient instance for testing FastAPI endpoints."""
     from fastapi.testclient import TestClient
@@ -68,8 +68,6 @@ def _reset_test_settings():
     """Ensure runtime settings remain strictly at their test baseline across test runs."""
     from app.core.config import settings
 
-    settings.ENABLE_MULTI_VEHICLE_OCR = False
-    yield
     settings.ENABLE_MULTI_VEHICLE_OCR = False
 
 

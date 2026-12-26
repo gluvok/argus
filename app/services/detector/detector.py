@@ -51,7 +51,7 @@ class VehicleDetector:
                 verbose=False,
             )
         boxes = results[0].boxes.numpy()
-        vehicles = parse_detections(boxes.cls, boxes.conf, boxes.xyxy, img.width, img.height, constants.VEHICLE_CONF_THRESH)
+        vehicles = parse_detections(boxes.cls, boxes.conf, boxes.xyxy, img.width, img.height)
         return DetectionResult(
             vehicles=[DetectedVehicle(vt, b, img.crop(b)) for vt, b in vehicles],
             human_count=count_humans(boxes.cls, boxes.conf, constants.HUMAN_CONF_THRESH),

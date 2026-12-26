@@ -48,6 +48,15 @@ def test_two_and_three_digit_numbers_are_valid(plate):
         ("DL10CA81234", "DL10CAB1234"),  # only a 1 can be a border: this is a misread B, not a fifth digit
         ("INMH12AB1234", "MH12AB1234"),  # half-read HSRP "IND" badge
         ("NDMH12AB1234", "MH12AB1234"),
+        ("INDDL01AB1234", "DL01AB1234"),
+        ("INDL01AB1234", "DL01AB1234"),  # badge and plate share the D: it used to go with the badge
+        ("NDL3CAB1234", "DL3CAB1234"),
+        ("NDN09AB1234", "DN09AB1234"),
+        ("INDD101AB1234", "DL01AB1234"),  # D1 is a misread DL, not DD
+        ("INDLA02AB1234", "LA02AB1234"),
+        ("IN0D02AB1234", "OD02AB1234"),  # the badge read as IN, then a 0 for the O: not DD02
+        ("IN0L01AB1234", "DL01AB1234"),
+        ("INDLMH12AB1234", "MH12AB1234"),  # the L is a stray mark, not half of DL
     ],
 )
 def test_fewest_changes_wins(raw, plate):
@@ -164,7 +173,8 @@ def test_rapidocr_crash_does_not_lose_the_fast_alpr_read(sample_image_bytes, err
     ],
 )
 def test_cascade_stops_only_at_a_clean_read(sample_image_bytes, tiers, plate, used):
-    response, ran = run_cascade(tiers, sample_image_bytes, vehicles=(TRUCK,))
+    response, scanned = run_cascade(tiers, sample_image_bytes, vehicles=(TRUCK,))
+    ran = [tier for tier, _ in scanned]
     assert ([r.plate for r in response.results], ran) == ([plate], used)
 
 

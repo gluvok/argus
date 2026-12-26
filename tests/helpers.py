@@ -13,10 +13,8 @@ import numpy as np
 from PIL import Image
 
 if TYPE_CHECKING:
-    from app.schemas import DetectionResult, RecognitionResponse
+    from app.schemas import Box, DetectionResult, RecognitionResponse
     from app.services.plate_rules import PlateRead
-
-type Box = tuple[int, int, int, int]
 
 TRUCK: Box = (0, 0, 600, 500)
 CAR: Box = (650, 0, 800, 200)
@@ -63,39 +61,50 @@ def detection(*boxes: Box, human_count: int = 0) -> DetectionResult:
 
 
 def run_cascade(
-    tiers: dict[int, dict[Box | None, list[tuple[str, int]]]],
+    tiers: dict[int, dict[Any, list[tuple]]],
     image_bytes: bytes,
     *,
     multi: bool = False,
     vehicles: tuple[Box, ...] = (TRUCK, CAR),
-) -> tuple[RecognitionResponse, list[int]]:
-    """Run the cascade on fixed reads, without any model; return the response and the tiers that ran.
+    seen: dict[Box, list[Box]] | None = None,
+) -> tuple[RecognitionResponse, list[tuple[int, Box | None]]]:
+    """Run the cascade on fixed reads, without any model; return the response and every (tier, vehicle box) that was scanned.
 
-    tiers maps tier -> {vehicle box, or None for the full frame: [(plate, doubt)]}. List the largest vehicle first, as
-    the detector does.
+    tiers maps tier -> {vehicle box, or None for the full frame: [(plate, doubt)]}; a third item is the plate's box in the
+    vehicle's crop. List the largest vehicle first, as the detector does. seen: the boxes of the plates that the
+    plate detector finds in a vehicle's crop; unknown for the vehicles left out.
     """
     from app.core.config import settings
     from app.schemas import PlateResult
     from app.services.pipeline import recognize_plate_image
+    from app.services.plate_rules import PlateRead
 
-    used: list[int] = []
+    used: list[tuple[int, Box | None]] = []
 
-    def scan(tier: int, box: Box | None) -> list[PlateResult]:
-        if tier not in used:
-            used.append(tier)
-        return [PlateResult(plate=p, doubt=d, vehicle_box=box) for p, d in tiers.get(tier, {}).get(box, [])]
+    def scan(tier: int, box: Box) -> list[PlateRead]:
+        used.append((tier, box))
+        return [PlateRead(*read) for read in tiers.get(tier, {}).get(box, [])]
+
+    def scan_fast(engine: Any, vehicle: Any) -> list[PlateRead]:
+        if seen and vehicle.box in seen:
+            engine._detections[id(vehicle.crop)] = [SimpleNamespace(bounding_box=SimpleNamespace(xyxy=b)) for b in seen[vehicle.box]]
+        return scan(1, vehicle.box)
+
+    def scan_frame(tier: int) -> list[PlateResult]:
+        used.append((tier, None))
+        return [PlateResult(plate=p, doubt=d) for p, d in tiers.get(tier, {}).get(None, [])]
 
     fast, rapid, plate_box = (f"app.services.ocr.strategies.{n}" for n in ("FastALPROCREngine", "RapidOCREngine", "PlateBoxEngine"))
     with ExitStack() as stack:
         for ctx in (
             patch.object(settings, "ENABLE_MULTI_VEHICLE_OCR", multi),
             patch("app.services.pipeline.VehicleDetector.detect", return_value=detection(*vehicles)),
-            patch(f"{fast}.scan_vehicle", side_effect=lambda v: scan(1, v.box)),
-            patch(f"{fast}.scan_full_frame", side_effect=lambda *_: scan(2, None)),
+            patch(f"{fast}.scan_vehicle", autospec=True, side_effect=scan_fast),
+            patch(f"{fast}.scan_full_frame", side_effect=lambda *_: scan_frame(2)),
             patch(f"{rapid}.scan_vehicle", side_effect=lambda v: scan(3, v.box)),
-            patch(f"{rapid}.scan_full_frame", side_effect=lambda *_: scan(4, None)),
+            patch(f"{rapid}.scan_full_frame", side_effect=lambda *_: scan_frame(4)),
             patch(f"{plate_box}.scan_vehicle", side_effect=lambda v: scan(5, v.box)),
-            patch(f"{plate_box}.scan_full_frame", side_effect=lambda *_: scan(6, None)),
+            patch(f"{plate_box}.scan_full_frame", side_effect=lambda *_: scan_frame(6)),
         ):
             stack.enter_context(ctx)
         return recognize_plate_image(image_bytes), used

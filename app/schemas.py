@@ -7,6 +7,9 @@ from typing import Any
 from PIL import Image
 from pydantic import BaseModel, Field
 
+# (x1, y1, x2, y2) in pixels. Not a `type` statement: pydantic would then add a named schema to the API.
+Box = tuple[int, int, int, int]
+
 
 @dataclass(slots=True, frozen=True)
 class OCRToken:
@@ -14,7 +17,7 @@ class OCRToken:
     score: float
     cx: float
     cy: float
-    box: tuple[int, int, int, int]
+    box: Box
     is_piece: bool = False  # one word of a longer OCR text that is itself a token
 
 
@@ -24,13 +27,13 @@ class PlateCandidate:
     doubt: int
     confidence: float
     y_pos: float
-    box: tuple[int, int, int, int]
+    box: Box
 
 
 @dataclass(slots=True)
 class DetectedVehicle:
     vehicle_type: str
-    box: tuple[int, int, int, int]
+    box: Box
     crop: Image.Image
 
 
@@ -42,7 +45,7 @@ class DetectionResult:
 
 class PlateResult(BaseModel):
     plate: str = Field(description="Normalized Indian vehicle registration number (raw text if matches_format is false)")
-    vehicle_box: tuple[int, int, int, int] | None = Field(default=None, description="Vehicle box coordinates")
+    vehicle_box: Box | None = Field(default=None, description="Vehicle box coordinates")
     execution_time_ms: float = Field(default=0.0, description="Processing duration in milliseconds")
     matches_format: bool = Field(
         default=True, description="False: the text matches no known Indian plate format and plate holds it exactly as read"

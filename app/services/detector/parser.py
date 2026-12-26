@@ -9,11 +9,11 @@ from app.services.detector.geometry import clamp_box
 
 
 def _dedup_vehicles(candidates: list[tuple[float, str, BoundingBox]]) -> list[tuple[str, BoundingBox]]:
-    """Deduplicate overlapping vehicles by confidence and spatial IoU."""
+    """Drop second detections of a vehicle. A box inside a larger one is no second detection: it is a car in front of a truck."""
     candidates.sort(key=lambda item: item[0], reverse=True)
     deduped: list[tuple[str, BoundingBox]] = []
     for _, v_type, b in candidates:
-        if not any(b.iou(eb) > cc.VEHICLE_IOU_THRESH or eb.contains(b, 0.70) or b.contains(eb, 0.70) for _, eb in deduped):
+        if not any(b.iou(eb) > cc.VEHICLE_IOU_THRESH for _, eb in deduped):
             deduped.append((v_type, b))
     deduped.sort(key=lambda item: item[1].area, reverse=True)
     return deduped
@@ -25,7 +25,6 @@ def parse_detections(
     xyxy: np.ndarray,
     width: int,
     height: int,
-    vehicle_conf_thresh: float,
 ) -> list[tuple[str, BoundingBox]]:
     """Parse raw YOLO output arrays, clamp boxes, filter candidates, and sort vehicles."""
     vehicle_candidates: list[tuple[float, str, BoundingBox]] = []
@@ -33,7 +32,7 @@ def parse_detections(
 
     for raw_cls, conf, raw_box in zip(cls_ids, confs, xyxy, strict=True):
         v_type = dc.VEHICLE_CLASS_NAMES.get(int(raw_cls))
-        if v_type is None or conf < vehicle_conf_thresh:
+        if v_type is None or conf < cc.VEHICLE_CONF_THRESH:
             continue
         box = clamp_box(raw_box, width, height)
         if box is not None and box.area >= min_v_area:

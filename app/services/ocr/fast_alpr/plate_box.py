@@ -8,7 +8,7 @@ from PIL import Image
 
 from app.core.exceptions import ANPRServiceError
 from app.services.ocr.fast_alpr.engine import Detections, get_fast_alpr_engine
-from app.services.ocr.fast_alpr.padding import compute_padded_crop
+from app.services.ocr.fast_alpr.padding import padded_box
 from app.services.plate_rules import alnum_upper, is_decal_word
 
 _MIN_CROP_WIDTH = 320  # RapidOCR misses characters on smaller plates
@@ -16,24 +16,23 @@ _CROP_PADDING = 0.25
 _MIN_TEXT_LENGTH = 5  # shorter than any plate
 
 
-def find_plate_box(img: Image.Image, detections: Detections | None = None) -> Any | None:
-    """Return the box of the most certain plate, or None when the detector finds no plate (or found none in an earlier tier)."""
+def find_plate_boxes(img: Image.Image, detections: Detections | None = None) -> list[Any]:
+    """Return the boxes of the plates in the image, most certain first; reuse what an earlier tier detected."""
     try:
         found = (detections or {}).get(id(img))
         if found is None:
-            found = get_fast_alpr_engine().detector.predict(cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR))
+            found = get_fast_alpr_engine().detector.predict(cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR))
     except Exception as exc:  # onnxruntime errors derive from Exception directly
         raise ANPRServiceError(f"Plate detection failed: {exc}") from exc
-    best = max(found or [], key=lambda d: d.confidence, default=None)
-    return best and best.bounding_box
+    return [d.bounding_box for d in sorted(found or [], key=lambda d: d.confidence, reverse=True)]
 
 
 def crop_plate(img: Image.Image, box: Any) -> Image.Image:
     """Cut the plate out with a wide margin, enlarged if it is small."""
-    pixels = compute_padded_crop(np.array(img), box, _CROP_PADDING, _CROP_PADDING)
-    if not pixels.size:
+    x1, y1, x2, y2 = padded_box(*img.size, box, _CROP_PADDING, _CROP_PADDING)
+    if x1 >= x2 or y1 >= y2:
         raise ANPRServiceError("Plate box lies outside the image")
-    crop = Image.fromarray(pixels)
+    crop = img.crop((x1, y1, x2, y2))
     scale = max(1.0, _MIN_CROP_WIDTH / crop.width)
     return crop.resize((round(crop.width * scale), round(crop.height * scale)), Image.Resampling.BICUBIC)
 
@@ -41,8 +40,8 @@ def crop_plate(img: Image.Image, box: Any) -> Image.Image:
 def read_plate_text(img: Image.Image, box: Any) -> str:
     """Return the letters and digits in the plate box exactly as read; empty when that can't be a plate."""
     try:
-        img_bgr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-        ocr_res = get_fast_alpr_engine().ocr.predict(compute_padded_crop(img_bgr, box))
+        plate = np.asarray(img.crop(padded_box(*img.size, box)))
+        ocr_res = get_fast_alpr_engine().ocr.predict(cv2.cvtColor(plate, cv2.COLOR_RGB2BGR))
     except Exception as exc:  # onnxruntime errors derive from Exception directly
         raise ANPRServiceError(f"Plate text reading failed: {exc}") from exc
     text = alnum_upper(ocr_res.text) if ocr_res and ocr_res.text else ""
